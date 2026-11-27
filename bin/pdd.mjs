@@ -1,0 +1,333 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
+import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
+import { NOMBRE_CONFIG, resolver, serializar, detectarAgentes } from '../lib/config.mjs';
+import { FASES } from '../lib/fases.mjs';
+import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, registrarVerificacion, siguiente } from '../lib/estado.mjs';
+import { comandoDe, verificarFase } from '../lib/verificar.mjs';
+import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
+import { arrancarServidor, enviar, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
+
+const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
+const EVENTOS_HERRAMIENTA = new Set(['preToolUse', 'postToolUse', 'postToolUseFailure']);
+const ARCHIVO_HOOK = 'pipeline-de-desarrollo.json';
+
+function opciones(argv) {
+  const o = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (!a.startsWith('--')) { o._.push(a); continue; }
+    const [k, v] = a.slice(2).split('=');
+    if (v !== undefined) o[k] = v;
+    else if (argv[i + 1] && !argv[i + 1].startsWith('--')) o[k] = argv[++i];
+    else o[k] = true;
+  }
+  return o;
+}
+
+const copilotHome = () => process.env.COPILOT_HOME || path.join(os.homedir(), '.copilot');
+const url = (runId) => `http://127.0.0.1:${PUERTO}/${runId ? `#corrida/${runId}` : ''}`;
+
+function rama(proyecto) {
+  try {
+    const head = fs.readFileSync(path.join(proyecto, '.git', 'HEAD'), 'utf8').trim();
+    return head.startsWith('ref:') ? head.replace(/^ref:\s*refs\/heads\//, '') : head.slice(0, 10);
+  } catch {
+    return '';
+  }
+}
+
+function nuevoId() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${crypto.randomBytes(2).toString('hex')}`;
+}
+
+async function servidorArriba() {
+  if ((await enviar({ evento: 'ping', t: new Date().toISOString() })) === 'caido') {
+    arrancarServidor();
+    await new Promise((r) => setTimeout(r, 800));
+  }
+}
+
+function abrirNavegador(u) {
+  const [cmd, args] = process.platform === 'win32' ? ['cmd', ['/c', 'start', '', u]] : [process.platform === 'darwin' ? 'open' : 'xdg-open', [u]];
+  try {
+    spawn(cmd, args, { detached: true, stdio: 'ignore', windowsHide: true }).unref();
+  } catch { /* sin navegador */ }
+}
+
+function tablaFases(cfg) {
+  return cfg.fases.map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${f.omitida ? `(omitida: ${f.motivo})` : `${f.agente}${f.origen ? ` [${f.origen}]` : ''}`}`).join('\n');
+}
+
+async function iniciar(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const cfg = resolver(proyecto, { preferido: o.preferir || 'claude' });
+  if (!cfg.existeArchivo) {
+    const texto = serializar({ ...cfg.propuesta });
+    if (!o['guardar-config']) {
+      console.log(`No hay ${NOMBRE_CONFIG} en ${proyecto}. Propuesta según los agentes detectados:\n\n${texto}\nMuéstrasela al usuario. Si la acepta (o la ajusta), ejecuta: pdd iniciar --guardar-config  (o escribe el archivo con sus cambios y vuelve a ejecutar pdd iniciar).`);
+      process.exitCode = 2;
+      return;
+    }
+    fs.writeFileSync(cfg.archivo, texto);
+    excluirDeGit(proyecto);
+    return iniciar({ ...o, 'guardar-config': false });
+  }
+  if (cfg.errores.length) {
+    console.log(`Configuración inválida (${cfg.archivo}):\n- ${cfg.errores.join('\n- ')}\n\nAgentes disponibles: ${cfg.agentes.map((a) => `${a.origen}:${a.nombre}`).join(', ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  const previa = cargarActual(proyecto);
+  if (activa(previa) && !o.continuar) {
+    previa.estado = 'interrumpida';
+    previa.motivo = 'se inició una corrida nueva';
+    guardar(previa);
+    registrarCorrida({ runId: previa.runId, proyecto, estado: previa.estado, actualizada: previa.actualizada });
+  }
+  const sessionId = process.env.COPILOT_AGENT_SESSION_ID || o.sesion || null;
+  const requerimiento = (typeof o.titulo === 'string' && o.titulo) || (sessionId ? ultimoPrompt(sessionId) : '') || '';
+  const runId = nuevoId();
+  const estado = crearCorrida({ proyecto, runId, sessionId, requerimiento, rama: rama(proyecto), config: cfg });
+  guardar(estado);
+  excluirDeGit(proyecto);
+  registrarCorrida({ runId, proyecto, sessionId, requerimiento: requerimiento.slice(0, 200), estado: estado.estado, creada: estado.creada, actualizada: estado.actualizada });
+  await servidorArriba();
+  await enviar({ evento: 'corridaIniciada', t: estado.creada, sesion: sessionId, corrida: runId, proyecto });
+  if (cfg.general.abrirDashboard && !o['sin-navegador']) abrirNavegador(url(runId));
+  console.log([
+    `Corrida ${runId} iniciada (${cfg.general.autonomia}, cobertura mínima ${cfg.general.coberturaMinima}%).`,
+    `Dashboard: ${url(runId)}`,
+    '',
+    'Fases y agentes:',
+    tablaFases(cfg),
+    ...(cfg.avisos.length ? ['', 'Avisos:', ...cfg.avisos.map((a) => `- ${a}`)] : []),
+    '',
+    `Marcador: cada delegación debe empezar con ${marcador(runId, 'FX')} (FX = fase) y usar mode "sync".`,
+    siguiente(estado),
+  ].join('\n'));
+}
+
+function cargar(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const estado = o.corrida ? leerJson(archivoEstado(proyecto, o.corrida)) : cargarActual(proyecto);
+  if (!estado) {
+    console.log(`No hay corrida en ${proyecto}. Usa: pdd iniciar`);
+    process.exitCode = 1;
+  }
+  return estado;
+}
+
+function estadoCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  if (o.json) return console.log(JSON.stringify(e, null, 2));
+  console.log([
+    `Corrida ${e.runId} · ${e.estado}${e.motivo ? ` (${e.motivo})` : ''}`,
+    `Requerimiento: ${e.requerimiento || '(sin título)'}`,
+    ...FASES.map((d) => {
+      const f = e.fases[d.id];
+      return `  ${d.id} ${d.nombre.padEnd(20)} ${f.estado.padEnd(15)} ${f.agente ?? ''}${f.intentos ? ` · intentos ${f.intentos}` : ''}${f.motivo && f.estado !== 'pendiente' ? ` · ${f.motivo}` : ''}`;
+    }),
+    `Dashboard: ${url(e.runId)}`,
+  ].join('\n'));
+}
+
+function aprobarCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  aprobar(e, 'pdd', o.nota || 'aprobado desde la terminal');
+  guardar(e);
+  console.log(`Plan aprobado para ${e.runId}. ${siguiente(e)}`);
+}
+
+function guardarConsumo(e) {
+  try {
+    const c = consumoDe(e);
+    if (c) escribirJson(path.join(dirCorrida(e.proyecto, e.runId), 'consumo.json'), c);
+    return c;
+  } catch {
+    return null;
+  }
+}
+
+function consumoCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const c = guardarConsumo(e);
+  if (!c) {
+    console.log('No encontré el registro de Copilot CLI de esta corrida (~/.copilot/session-state/<sesión>/events.jsonl). El consumo solo se mide en sesiones de Copilot CLI.');
+    process.exitCode = 1;
+    return;
+  }
+  if (o.json) return console.log(JSON.stringify(c, null, 2));
+  const fila = (fase, agente, intento, x) => `  ${fase.padEnd(4)} ${agente.padEnd(24)} ${String(intento).padEnd(3)} ${String(x.llamadas).padStart(4)} ${formatoTokens(x.entrada).padStart(9)} ${formatoTokens(x.salida).padStart(8)} ${x.creditos.toFixed(2).padStart(8)} ${(c.total.creditos ? Math.round((x.creditos / c.total.creditos) * 100) : 0).toString().padStart(4)}%`;
+  console.log([
+    `Consumo de la corrida ${e.runId} (${c.modelos.join(', ')})`,
+    `  ${'Fase'.padEnd(4)} ${'Agente'.padEnd(24)} ${'#'.padEnd(3)} ${'Llam'.padStart(4)} ${'Entrada'.padStart(9)} ${'Salida'.padStart(8)} ${'Créditos'.padStart(8)} ${'%'.padStart(5)}`,
+    fila('—', 'orquestador', '', c.orquestador),
+    ...FASES.flatMap((d) => (c.fases[d.id]?.intentos ?? []).map((i) => fila(d.id, i.agente ?? '', i.intento, i))),
+    ...(c.otros.llamadas ? [fila('—', 'otros subagentes', '', c.otros)] : []),
+    fila('', 'TOTAL', '', c.total),
+    `  ${Math.round((c.total.cache / (c.total.entrada || 1)) * 100)}% de la entrada vino de caché.`,
+  ].join('\n'));
+}
+
+function cerrarCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  e.estado = 'cerrada';
+  e.motivo = typeof o.motivo === 'string' ? o.motivo : e.motivo;
+  e.cerrada = new Date().toISOString();
+  guardar(e);
+  guardarConsumo(e);
+  registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, actualizada: e.actualizada });
+  console.log(`Corrida ${e.runId} cerrada.`);
+}
+
+async function abrirCmd(o) {
+  await servidorArriba();
+  const e = cargarActual(raizProyecto(o.proyecto || process.cwd()));
+  abrirNavegador(url(e?.runId));
+  console.log(url(e?.runId));
+}
+
+function detectarCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const agentes = detectarAgentes(proyecto);
+  console.log(agentes.map((a) => `${a.origen.padEnd(8)} ${a.nombre.padEnd(28)} ${a.descripcion}`).join('\n') || 'No encontré agentes.');
+  const cfg = resolver(proyecto, { preferido: o.preferir || 'claude' });
+  console.log(`\n${cfg.existeArchivo ? `Configuración (${cfg.archivo}):` : 'Propuesta (sin archivo de configuración):'}\n${tablaFases(cfg)}`);
+  [...cfg.errores, ...cfg.avisos].forEach((m) => console.log(`- ${m}`));
+}
+
+async function verificarCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const faseId = typeof o.fase === 'string' ? o.fase.toUpperCase() : FASES.map((d) => d.id).find((id) => e.fases[id]?.estado === 'por_verificar');
+  if (!['F5', 'F6'].includes(faseId)) {
+    console.log(`No hay ninguna fase esperando verificación (solo F5 y F6 se verifican). ${siguiente(e)}`);
+    return;
+  }
+  if (e.fases[faseId].estado !== 'por_verificar' && !o.fase) {
+    console.log(`${faseId} está ${e.fases[faseId].estado}. ${siguiente(e)}`);
+    return;
+  }
+  const comando = comandoDe(e.proyecto, faseId, e.comandos);
+  if (!comando) {
+    console.log(`No sé cómo ${faseId === 'F5' ? 'compilar' : 'ejecutar las pruebas de'} este proyecto. Agrega "${faseId === 'F5' ? 'compilar' : 'probar'}: <comando>" en ${NOMBRE_CONFIG} y vuelve a ejecutar pdd verificar.`);
+    process.exitCode = 1;
+    return;
+  }
+  const log = path.join(dirCorrida(e.proyecto, e.runId), `${faseId}.verificacion.log`);
+  await servidorArriba();
+  const persistir = (ev) => (e.sessionId ? publicar(ev) : enviar(ev));
+  await persistir({ evento: 'verificacionIniciada', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, fase: faseId, proyecto: e.proyecto, comando: comando.cmd });
+  console.log(`Verificando ${faseId}: ${comando.cmd}\n(log: ${log})`);
+  const r = await verificarFase(e, faseId, comando, log);
+  if (r.entorno) {
+    e.fases[faseId].verificacion = r.verificacion;
+    guardar(e);
+    await persistir({ evento: 'verificacion', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, fase: faseId, proyecto: e.proyecto, comando: comando.cmd, decision: 'entorno', motivo: r.motivo, resultado: r.detalle, duracionMs: r.verificacion.duracionMs });
+    console.log([
+      `${faseId} · ⚠ ${r.motivo} (no cuenta como intento del agente; ${faseId} sigue esperando verificación)`,
+      `\n${r.detalle}\n`,
+      `[pipeline-de-desarrollo] Siguiente: no delegues ${faseId} otra vez. Muestra este error al usuario y pídele que corrija el entorno`,
+      `(o que defina en ${NOMBRE_CONFIG} "java-home: <ruta del JDK>", o "${faseId === 'F5' ? 'compilar' : 'probar'}: <comando>"); después ejecuta de nuevo \`node "${path.join(RAIZ, 'bin', 'pdd.mjs')}" verificar\`.`,
+    ].join('\n'));
+    process.exitCode = 3;
+    return;
+  }
+  const { ev, verificacion } = r;
+  const texto = registrarVerificacion(e, faseId, ev, verificacion);
+  guardar(e);
+  escribirJson(path.join(dirCorrida(e.proyecto, e.runId), `${faseId}.json`), e.contratos[faseId]);
+  registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, actualizada: e.actualizada });
+  await persistir({ evento: 'verificacion', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, fase: faseId, proyecto: e.proyecto, comando: comando.cmd, decision: ev.resultado, motivo: ev.motivo, resultado: ev.detalle ?? '', duracionMs: verificacion.duracionMs });
+  console.log([
+    `${faseId} · ${ev.resultado === 'ok' ? '✓' : '✗'} ${ev.motivo} (${Math.round(verificacion.duracionMs / 1000)} s)`,
+    ev.detalle ? `\n${ev.detalle}\n` : '',
+    `[pipeline-de-desarrollo] ${texto}`,
+  ].filter(Boolean).join('\n'));
+}
+
+function nodoEnPath() {
+  const nombre = process.platform === 'win32' ? 'node.exe' : 'node';
+  for (const dir of String(process.env.PATH ?? '').split(path.delimiter)) {
+    const candidato = path.join(dir.replace(/^"|"$/g, ''), nombre);
+    if (dir && fs.existsSync(candidato)) return candidato;
+  }
+  return process.execPath;
+}
+
+function comandoHook(evento, matcher) {
+  const nodo = nodoEnPath().replace(/'/g, "''");
+  const hook = path.join(RAIZ, 'hooks', 'observer-hook.mjs').replace(/'/g, "''");
+  return {
+    type: 'command',
+    powershell: `$n='${nodo}'; $h='${hook}'; if ((Test-Path $n) -and (Test-Path $h)) { & $n $h ${evento} }; exit 0`,
+    bash: `n='${nodo.replace(/\\/g, '/')}'; h='${hook.replace(/\\/g, '/')}'; if [ -f "$n" ] && [ -f "$h" ]; then "$n" "$h" ${evento}; fi; exit 0`,
+    timeoutSec: evento === 'preToolUse' ? 1800 : 30,
+    ...(matcher ? { matcher } : {}),
+  };
+}
+
+async function instalar(o) {
+  const { MATCHER_GOBERNADAS } = await import(pathToFileURL(path.join(RAIZ, 'hooks', 'observer-hook.mjs')).href);
+  const home = copilotHome();
+  const dirHooks = path.join(home, 'hooks');
+  const dirAgentes = path.join(home, 'agents');
+  fs.mkdirSync(dirHooks, { recursive: true });
+  fs.mkdirSync(dirAgentes, { recursive: true });
+  const matcher = (e) => (!o.completo && EVENTOS_HERRAMIENTA.has(e) ? MATCHER_GOBERNADAS : null);
+  const hooks = Object.fromEntries(EVENTOS.map((e) => [e, [comandoHook(e, matcher(e))]]));
+  fs.writeFileSync(path.join(dirHooks, ARCHIVO_HOOK), `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`);
+  const pdd = path.join(RAIZ, 'bin', 'pdd.mjs');
+  const instalados = [];
+  for (const a of fs.readdirSync(path.join(RAIZ, 'agents')).filter((x) => x.endsWith('.agent.md'))) {
+    const texto = fs.readFileSync(path.join(RAIZ, 'agents', a), 'utf8')
+      .replaceAll('{{PDD}}', `node "${pdd}"`)
+      .replaceAll('{{PUERTO}}', String(PUERTO));
+    fs.writeFileSync(path.join(dirAgentes, a), texto);
+    instalados.push(a);
+  }
+  console.log(`Hooks: ${path.join(dirHooks, ARCHIVO_HOOK)}\nAgentes: ${instalados.map((a) => path.join(dirAgentes, a)).join(', ')}\nReinicia Copilot CLI / recarga VS Code para que tome los cambios.`);
+}
+
+function desinstalar() {
+  const home = copilotHome();
+  fs.rmSync(path.join(home, 'hooks', ARCHIVO_HOOK), { force: true });
+  for (const a of fs.readdirSync(path.join(RAIZ, 'agents')).filter((x) => x.endsWith('.agent.md'))) fs.rmSync(path.join(home, 'agents', a), { force: true });
+  console.log('Hooks y agentes de pipeline-de-desarrollo eliminados (los datos en ~/.pipeline-de-desarrollo se conservan).');
+}
+
+async function servidorCmd() {
+  await import(pathToFileURL(path.join(RAIZ, 'server', 'server.mjs')).href);
+}
+
+const AYUDA = `pdd <comando>
+  iniciar [--titulo "..."] [--guardar-config] [--preferir claude|github]   crea una corrida
+  estado [--json]          fases y resultado de la corrida actual
+  aprobar                  aprueba el plan manualmente (solo humano)
+  verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
+  consumo [--json]         tokens y créditos por fase, agente e intento (sesiones de Copilot CLI)
+  cerrar [--motivo "..."]  cierra la corrida actual
+  abrir                    abre el dashboard
+  detectar                 lista agentes y la configuración resuelta
+  servidor                 levanta el servidor en primer plano
+  instalar [--completo]    hooks y agente en ~/.copilot (--completo registra también lecturas; más lento)
+  desinstalar              quita hooks y agente de ~/.copilot`;
+
+const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, verificar: verificarCmd, consumo: consumoCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, instalar, desinstalar, servidor: servidorCmd };
+
+const o = opciones(process.argv.slice(2));
+const cmd = COMANDOS[o._[0]];
+if (!cmd) console.log(AYUDA);
+else await cmd(o);

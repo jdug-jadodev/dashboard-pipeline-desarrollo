@@ -1,0 +1,473 @@
+const FASES = [
+  ['F1', 'Refinar'], ['F2', 'Arquitectura'], ['F3', 'Plan'], ['F4', 'Seg. plan'],
+  ['F5', 'Implementar'], ['F6', 'Pruebas'], ['F7', 'SAST'], ['F8', 'Review'],
+];
+const ESTADOS = {
+  en_curso: ['En curso', '#38bdf8'], esperando_aprobacion: ['Esperando tu aprobación', '#f59e0b'], esperando_input: ['Esperando información', '#f59e0b'],
+  detenida: ['Detenida', '#ef4444'], lista_para_cierre: ['Lista para cierre', '#22c55e'], cerrada: ['Cerrada', '#22c55e'], interrumpida: ['Interrumpida', '#64748b'],
+};
+const FASE_ESTADO = { ok: '✓', fallo: '✗', en_curso: 'en curso', pendiente: 'pendiente', omitida: 'omitida', requiere_input: '⚠ requiere input', por_verificar: '⏳ verificando' };
+
+const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '' };
+const $ = (s) => document.querySelector(s);
+
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const hora = (t) => (t ? new Date(t).toLocaleTimeString('es-CO', { hour12: false }) : '');
+const cuando = (t) => {
+  if (!t) return '';
+  const d = new Date(t);
+  const hoy = new Date();
+  return d.toDateString() === hoy.toDateString() ? `hoy ${hora(t).slice(0, 5)}` : d.toLocaleDateString('es-CO', { day: '2-digit', month: 'short' });
+};
+const duracion = (a, b) => {
+  if (!a) return '';
+  const s = Math.max(0, Math.round(((b ? Date.parse(b) : Date.now()) - Date.parse(a)) / 1000));
+  return s < 60 ? `${s} s` : s < 3600 ? `${Math.round(s / 60)} min` : `${(s / 3600).toFixed(1)} h`;
+};
+const base = (p) => String(p ?? '').split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+const json = (s) => {
+  if (s && typeof s === 'object') return s;
+  try { return JSON.parse(s); } catch { return null; }
+};
+
+async function api(ruta, opciones) {
+  const r = await fetch(ruta, opciones);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || r.statusText);
+  return r.json();
+}
+
+// ---------- barra lateral ----------
+
+function lado() {
+  const grupos = new Map();
+  for (const c of vista.corridas) {
+    const k = base(c.proyecto) || 'sin proyecto';
+    if (!grupos.has(k)) grupos.set(k, []);
+    grupos.get(k).push(c);
+  }
+  let html = '';
+  for (const [proyecto, lista] of grupos) {
+    html += `<h4>Corridas · ${esc(proyecto)}</h4>`;
+    for (const c of lista.slice(0, 15)) {
+      const [txt, color] = ESTADOS[c.estado] ?? [c.estado ?? '¿?', '#64748b'];
+      const sel = vista.sel === `corrida/${c.runId}` ? ' sel' : '';
+      const fase = c.faseActiva ? ` · ${c.faseActiva}` : '';
+      html += `<a class="d-run${sel}" href="#corrida/${esc(c.runId)}"><b><span class="dot" style="background:${color}"></span>${esc(c.requerimiento || c.runId)}</b><span>${esc(txt)}${esc(fase)} · ${esc(cuando(c.actualizada))}</span></a>`;
+    }
+  }
+  const ses = vista.sesiones.filter((s) => !s.corridas.length).slice(0, 25);
+  if (ses.length) {
+    html += '<h4>Sesiones de Copilot</h4>';
+    for (const s of ses) {
+      const sel = vista.sel === `sesion/${s.id}` ? ' sel' : '';
+      const color = s.errores ? '#f59e0b' : s.terminada ? '#22c55e' : '#38bdf8';
+      html += `<a class="d-run${sel}" href="#sesion/${esc(s.id)}"><b><span class="dot" style="background:${color}"></span>${esc(s.prompt || s.id.slice(0, 8))}</b><span>${esc(base(s.proyecto))} · ${s.eventos} eventos · ${esc(cuando(s.actualizada))}</span></a>`;
+    }
+  }
+  $('#lado').innerHTML = html || '<div class="sutil" style="padding:8px">Todavía no hay actividad. Usa Copilot con los hooks instalados.</div>';
+}
+
+// ---------- corrida ----------
+
+function resultadoFase(id, f, c) {
+  if (!f) return '';
+  const d = c?.data ?? {};
+  const reint = f.intentos > 1 ? ` · ↺${f.intentos - 1}` : '';
+  if (f.estado === 'omitida') return esc(f.motivo || 'omitida');
+  if (f.estado === 'en_curso') return `intento ${f.intentos}`;
+  if (f.estado === 'pendiente') return 'pendiente';
+  if (f.estado === 'por_verificar') return '⏳ el pipeline verifica';
+  const pre = f.estado === 'ok' ? '✓' : f.estado === 'fallo' ? '✗' : '⚠';
+  let extra = '';
+  if (id === 'F1' && typeof d.ambiguedad === 'number') extra = `ambigüedad ${d.ambiguedad}`;
+  if (id === 'F2' && d.decisiones) extra = `${d.decisiones.length} decisiones`;
+  if (id === 'F3' && d.cambios) extra = `${d.cambios.length} cambios`;
+  if (id === 'F4') extra = `${c?.veredicto ?? ''} · ${(d.riesgos ?? []).length} riesgos`;
+  if (id === 'F5' && d.archivos) extra = `${d.archivos.length} archivos${d.verificadoPor ? ' · compila ✔' : ''}`;
+  if (id === 'F6' && d.pruebas) extra = `${d.pruebas.total - d.pruebas.fallidas}/${d.pruebas.total} · ${d.cobertura != null ? `${d.cobertura}%` : 'sin cobertura'}`;
+  if (id === 'F7') extra = `${c?.veredicto ?? ''} · ${(d.hallazgos ?? []).length} hallazgos`;
+  if (id === 'F8' && d.comentarios) extra = `${d.comentarios.filter((x) => x.tipo === 'corregir').length} por corregir`;
+  const motivo = f.estado !== 'ok' && f.motivo ? f.motivo : extra;
+  return `${pre} ${esc(motivo || FASE_ESTADO[f.estado])}${reint}`;
+}
+
+const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 2 })} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n ?? 0));
+const cred = (n) => (n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 2 });
+
+function pipeline(e, consumo) {
+  let html = '<div class="pipe">';
+  for (const [id, nombre] of FASES) {
+    const f = e.fases[id];
+    const c = e.contratos?.[id];
+    const cs = consumo?.fases?.[id];
+    html += `<button class="st ${esc(f?.estado)}${vista.fase === id ? ' sel' : ''}" data-fase="${id}"><b>${id} ${esc(nombre)}</b><span class="ag">${esc(f?.agenteReal || f?.agente || '—')}</span><div class="r">${resultadoFase(id, f, c)}</div>${cs ? `<div class="cs" title="créditos IA · tokens de entrada">🪙 ${cred(cs.creditos)} · ${tok(cs.entrada)}</div>` : ''}</button>`;
+    if (id === 'F4' && e.autonomia === 'supervisado') {
+      const ap = e.aprobaciones?.plan;
+      html += `<div class="ap">✋<br>${ap ? `aprobado<br>${esc(hora(ap.fecha).slice(0, 5))}` : e.estado === 'esperando_aprobacion' ? 'esperando' : 'aprobación'}</div>`;
+    }
+  }
+  const cierre = e.estado === 'cerrada' ? 'ok' : e.estado === 'lista_para_cierre' ? 'en_curso' : 'pendiente';
+  html += `<button class="st ${cierre}" data-fase="F9"><b>F9 Cierre</b><span class="ag">orquestador</span><div class="r">${cierre === 'ok' ? '✓ resumen' : cierre === 'en_curso' ? 'escribiendo' : 'pendiente'}</div></button></div>`;
+  return html;
+}
+
+function aviso(d) {
+  const e = d.estado;
+  if (e.estado === 'esperando_aprobacion') {
+    return `<div class="aviso espera">✋ <b>Esperando tu aprobación del plan.</b> Revisa las pestañas Plan y Seguridad. Puedes aprobar en el chat de Copilot o aquí. <button class="btn" id="aprobar" style="margin-left:10px">Aprobar plan</button></div>`;
+  }
+  if (e.estado === 'detenida') return `<div class="aviso mal">⛔ <b>Corrida detenida:</b> ${esc(e.motivo)}</div>`;
+  if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
+  if (e.estado === 'cerrada') return '<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.</div>';
+  return `<div class="aviso info">➜ ${esc(d.siguiente)}</div>`;
+}
+
+function chipsCorrida(d) {
+  const e = d.estado;
+  const ev = d.eventos;
+  const herramientas = ev.filter((x) => x.evento === 'postToolUse' || x.evento === 'postToolUseFailure').length;
+  const archivos = new Set(ev.flatMap((x) => (x.decision !== 'deny' && x.evento === 'postToolUse' ? x.archivos ?? [] : [])));
+  const bloqueos = ev.filter((x) => x.decision === 'deny').length;
+  const [txt] = ESTADOS[e.estado] ?? [e.estado];
+  return [
+    e.rama && `rama ${e.rama}`, base(e.proyecto), e.autonomia, `⚑ ${txt}`, `⏱ ${duracion(e.creada, e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null))}`,
+    `🔧 ${herramientas} herramientas`, `📄 ${archivos.size} archivos`, bloqueos && `⛔ ${bloqueos} bloqueos del pipeline`, `cobertura mínima ${e.coberturaMinima}%`,
+    d.consumo && `🪙 ${cred(d.consumo.total.creditos)} créditos · ${tok(d.consumo.total.entrada + d.consumo.total.salida)} tokens`,
+  ].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
+}
+
+const TABS = [
+  ['plan', 'Plan de implementación'], ['seg', 'Seguridad'], ['qa', 'Pruebas y cobertura'], ['cr', 'Code review'],
+  ['tl', 'Línea de tiempo'], ['arch', 'Archivos tocados'], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
+];
+
+function paneConsumo(d) {
+  const c = d.consumo;
+  if (!c) return nada('El consumo se lee del registro de Copilot CLI (~/.copilot/session-state). Esta corrida no tiene ese registro (p. ej. chat de VS Code o IntelliJ).');
+  const t = c.total;
+  const pct = (x) => (t.creditos ? Math.round((x / t.creditos) * 100) : 0);
+  const reintentos = Object.values(c.fases).flatMap((f) => f.intentos.filter((i) => i.intento > 1)).reduce((s, i) => s + i.creditos, 0);
+  let html = '<div class="kpis">';
+  html += `<div class="kpi"><b>${cred(t.creditos)}</b><span>créditos IA</span></div>`;
+  html += `<div class="kpi"><b>${tok(t.entrada)}</b><span>tokens de entrada (${t.entrada ? Math.round((t.cache / t.entrada) * 100) : 0}% desde caché)</span></div>`;
+  html += `<div class="kpi"><b>${tok(t.salida)}</b><span>tokens de salida</span></div>`;
+  html += `<div class="kpi"><b>${t.llamadas}</b><span>llamadas al modelo</span></div>`;
+  html += `<div class="kpi"><b>${cred(reintentos)}</b><span>créditos en reintentos</span></div>`;
+  html += '</div>';
+  const agentes = t.creditos - c.orquestador.creditos - c.otros.creditos;
+  html += `<h5>Orquestador vs agentes de fase</h5><div class="reparto"><i style="width:${pct(c.orquestador.creditos)}%;background:#a78bfa" title="orquestador"></i><i style="width:${pct(agentes)}%;background:#38bdf8" title="agentes"></i>${c.otros.creditos ? `<i style="width:${pct(c.otros.creditos)}%;background:#64748b" title="otros"></i>` : ''}</div>`;
+  html += `<div class="sutil">🟣 orquestador ${cred(c.orquestador.creditos)} (${pct(c.orquestador.creditos)}%) · 🔵 agentes ${cred(agentes)} (${pct(agentes)}%)${c.otros.creditos ? ` · ⚪ otros subagentes ${cred(c.otros.creditos)}` : ''} · modelo ${esc(c.modelos.join(', '))}</div>`;
+  html += '<h5>Por fase</h5><table class="dt"><tr><th>Fase</th><th>Agente</th><th>Intento</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>Créditos</th><th>% total</th><th>Duración</th></tr>';
+  html += `<tr><td>—</td><td>orquestador</td><td></td><td>${c.orquestador.llamadas}</td><td>${tok(c.orquestador.entrada)}</td><td>${tok(c.orquestador.cache)}</td><td>${tok(c.orquestador.salida)}</td><td><b>${cred(c.orquestador.creditos)}</b></td><td>${pct(c.orquestador.creditos)}%</td><td></td></tr>`;
+  for (const [id] of FASES) {
+    const f = c.fases[id];
+    if (!f) continue;
+    for (const i of f.intentos) {
+      html += `<tr${i.intento > 1 ? ' class="reint"' : ''}><td>${id}</td><td>${esc(i.agente)}</td><td>${i.intento > 1 ? `↺ ${i.intento}` : i.intento}</td><td>${i.llamadas}</td><td>${tok(i.entrada)}</td><td>${tok(i.cache)}</td><td>${tok(i.salida)}</td><td><b>${cred(i.creditos)}</b></td><td>${pct(i.creditos)}%</td><td>${i.duracionMs != null ? `${Math.round(i.duracionMs / 1000)} s` : 'en curso'}</td></tr>`;
+    }
+  }
+  html += `<tr class="tot"><td colspan="3">Total</td><td>${t.llamadas}</td><td>${tok(t.entrada)}</td><td>${tok(t.cache)}</td><td>${tok(t.salida)}</td><td><b>${cred(t.creditos)}</b></td><td>100%</td><td></td></tr></table>`;
+  html += `<div class="sutil" style="margin-top:8px">Fuente: registro de sesión de Copilot CLI (session.usage_record). Los créditos son las unidades de IA (AIU) que reporta Copilot por llamada.</div>`;
+  return html;
+}
+
+function tg(texto, clase) {
+  return `<span class="tg ${clase}">${esc(texto)}</span>`;
+}
+const sev = (s) => (/cr[ií]t|alt|high/i.test(s) ? 't-hi' : /med/i.test(s) ? 't-me' : 't-lo');
+const accion = (a) => (/crear|add|nuev/i.test(a) ? 't-new' : /elim|del/i.test(a) ? 't-del' : 't-mod');
+const nada = (t) => `<div class="sutil">${esc(t)}</div>`;
+
+function panePlan(e) {
+  const f2 = e.contratos?.F2?.data;
+  const f3 = e.contratos?.F3?.data;
+  let html = '';
+  if (f3?.cambios?.length) {
+    html += `<h5>Qué se va a tocar y por qué (${f3.cambios.length})</h5><table class="dt"><tr><th>Acción</th><th>Archivo / clase</th><th>Capa</th><th>Métodos</th><th>Por qué</th></tr>`;
+    for (const c of f3.cambios) {
+      html += `<tr><td>${tg(c.accion, accion(c.accion))}</td><td><code>${esc(c.archivo)}</code>${c.clase ? `<br>${esc(c.clase)}` : ''}</td><td>${esc(c.capa)}</td><td>${esc((c.metodos ?? []).join(', '))}</td><td>${esc(c.porque)}</td></tr>`;
+    }
+    html += '</table>';
+    if (f3.flujo?.length) html += `<h5>Flujo de la implementación</h5><div class="flujo">${f3.flujo.map((x) => `<span>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</span>`).join('<i>→</i>')}</div>`;
+    if (typeof f3.coberturaEstimada === 'number') html += `<div>Cobertura estimada: <b>${f3.coberturaEstimada}%</b> (mínima ${e.coberturaMinima}%)</div>`;
+    if (f3.riesgos?.length) html += `<h5>Riesgos técnicos</h5><ul>${f3.riesgos.map((r) => `<li>${esc(typeof r === 'string' ? r : JSON.stringify(r))}</li>`).join('')}</ul>`;
+    if (f3.librerias?.length) html += `<h5>Librerías</h5><ul>${f3.librerias.map((r) => `<li>${esc(typeof r === 'string' ? r : `${r.nombre}: ${r.motivo ?? ''}`)}</li>`).join('')}</ul>`;
+  } else html += nada('El plan (F3) todavía no está.');
+  if (f2?.decisiones?.length) {
+    html += `<h5>Decisiones de arquitectura (F2)</h5><ul>${f2.decisiones.map((x) => `<li>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</li>`).join('')}</ul>`;
+    if (f2.patrones?.length) html += `<div class="sutil">Patrones: ${esc(f2.patrones.join(', '))}</div>`;
+  }
+  const f5 = e.contratos?.F5?.data;
+  if (f5?.archivos?.length && f3?.cambios?.length) {
+    const plan = new Set(f3.cambios.map((c) => base(c.archivo)));
+    const hechos = f5.archivos.map((a) => (typeof a === 'string' ? a : a.archivo));
+    const fuera = hechos.filter((a) => !plan.has(base(a)));
+    html += `<h5>Plan vs implementado (F5)</h5><div>${hechos.length - fuera.length} de ${f3.cambios.length} archivos del plan tocados.${fuera.length ? ` Fuera del plan: ${fuera.map((a) => `<code>${esc(a)}</code>`).join(' ')}` : ''}</div>`;
+    if (f5.desviaciones?.length) html += `<ul>${f5.desviaciones.map((x) => `<li>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</li>`).join('')}</ul>`;
+  }
+  return html;
+}
+
+function tablaHallazgos(lista, cols) {
+  if (!lista?.length) return nada('Sin hallazgos.');
+  let html = `<table class="dt"><tr>${cols.map(([, t]) => `<th>${esc(t)}</th>`).join('')}</tr>`;
+  for (const h of lista) {
+    html += `<tr>${cols.map(([k]) => (k === 'severidad' ? `<td>${tg(h[k], sev(h[k]))}</td>` : `<td>${esc(h[k])}</td>`)).join('')}</tr>`;
+  }
+  return `${html}</table>`;
+}
+
+function paneSeg(e) {
+  const f4 = e.contratos?.F4;
+  const f7 = e.contratos?.F7;
+  let html = '<h5>F4 · Seguridad del plan (antes de implementar)</h5>';
+  html += f4 ? `<div style="margin-bottom:6px">Veredicto ${tg(f4.veredicto ?? '—', f4.veredicto === 'GO' ? 't-ok' : 't-hi')} ${esc(f4.summary)}</div>${tablaHallazgos(f4.data?.riesgos, [['severidad', 'Severidad'], ['riesgo', 'Riesgo'], ['donde', 'Dónde'], ['cwe', 'CWE'], ['correccion', 'Corrección']])}` : nada(e.fases.F4?.estado === 'omitida' ? `Omitida: ${e.fases.F4.motivo}` : 'Todavía no se ejecuta.');
+  html += '<h5>F7 · SAST sobre el código</h5>';
+  html += f7 ? `<div style="margin-bottom:6px">Veredicto ${tg(f7.veredicto ?? '—', f7.veredicto === 'GO' ? 't-ok' : 't-hi')} ${esc(f7.summary)}</div>${tablaHallazgos(f7.data?.hallazgos, [['severidad', 'Severidad'], ['cwe', 'CWE'], ['archivo', 'Archivo'], ['linea', 'Línea'], ['fuente', 'Fuente'], ['sumidero', 'Sumidero'], ['correccion', 'Corrección']])}` : nada(e.fases.F7?.estado === 'omitida' ? `Omitida: ${e.fases.F7.motivo}` : 'Todavía no se ejecuta.');
+  return html;
+}
+
+function barra(valor, minimo, color) {
+  return `<span class="bar"><i style="width:${Math.min(100, valor)}%;background:${color}"></i>${minimo != null ? `<span class="min" style="left:${minimo}%"></span>` : ''}</span>${valor}%`;
+}
+
+function paneQa(e) {
+  const est = e.contratos?.F3?.data?.coberturaEstimada;
+  const f6 = e.contratos?.F6?.data;
+  let html = '<div class="kpis">';
+  html += `<div class="kpi"><b>${est ?? '—'}${est != null ? '%' : ''}</b><span>cobertura estimada (F3)</span></div>`;
+  html += `<div class="kpi"><b>${f6?.cobertura ?? '—'}${f6?.cobertura != null ? '%' : ''}</b><span>cobertura real (F6)</span></div>`;
+  html += `<div class="kpi"><b>${e.coberturaMinima}%</b><span>mínima configurada</span></div>`;
+  if (f6?.pruebas) html += `<div class="kpi"><b>${f6.pruebas.total - f6.pruebas.fallidas}/${f6.pruebas.total}</b><span>pruebas verdes</span></div>`;
+  html += '</div>';
+  if (f6?.cobertura != null) html += `<div style="margin-bottom:10px">Real ${barra(f6.cobertura, e.coberturaMinima, f6.cobertura >= e.coberturaMinima ? '#22c55e' : '#ef4444')}</div>`;
+  if (est != null) html += `<div style="margin-bottom:10px">Estimada ${barra(est, e.coberturaMinima, '#64748b')}</div>`;
+  if (f6?.coberturaPorClase?.length) {
+    html += '<h5>Por clase</h5><table class="dt"><tr><th>Clase</th><th>Cobertura</th><th>Pruebas</th></tr>';
+    for (const c of f6.coberturaPorClase) html += `<tr><td><code>${esc(c.clase)}</code></td><td>${barra(Number(c.cobertura) || 0, e.coberturaMinima, Number(c.cobertura) >= e.coberturaMinima ? '#22c55e' : '#f59e0b')}</td><td>${esc(c.pruebas)}</td></tr>`;
+    html += '</table>';
+  }
+  if (f6?.comando) html += `<div class="sutil" style="margin-top:8px">Comando: <code>${esc(f6.comando)}</code></div>`;
+  if (!f6) html += nada('Las pruebas (F6) todavía no se ejecutan.');
+  return html;
+}
+
+function paneCr(e) {
+  const f8 = e.contratos?.F8;
+  if (!f8) return nada(e.fases.F8?.estado === 'omitida' ? `Omitida: ${e.fases.F8.motivo}` : 'El code review (F8) todavía no se ejecuta.');
+  const grupos = { corregir: [], sugerencia: [], 'falso-positivo': [] };
+  for (const c of f8.data?.comentarios ?? []) (grupos[c.tipo] ??= []).push(c);
+  let html = `<div style="margin-bottom:8px">${esc(f8.summary)}</div>`;
+  for (const [tipo, lista] of Object.entries(grupos)) {
+    html += `<h5>${tipo === 'corregir' ? '🔴 Corregir' : tipo === 'sugerencia' ? '🟡 Sugerencias' : '⚪ Falsos positivos'} (${lista.length})</h5>`;
+    html += lista.map((c) => `<div class="cm"><div class="loc">${esc(c.archivo)}${c.linea ? `:${esc(c.linea)}` : ''}</div>${esc(c.texto)}</div>`).join('') || nada('—');
+  }
+  return html;
+}
+
+function resumenArgs(ev) {
+  const a = json(ev.args) ?? ev.args;
+  if (!a) return '';
+  if (typeof a === 'string') return a.slice(0, 300);
+  if (a.command) return a.command;
+  if (a.prompt) return `${a.agent_type ?? a.agentName ?? ''} ← ${String(a.prompt).slice(0, 240)}`;
+  if (a.path || a.filePath) return a.path ?? a.filePath;
+  if (a.pattern) return `${a.pattern}${a.path ? ` en ${a.path}` : ''}`;
+  return JSON.stringify(a).slice(0, 300);
+}
+
+function lineaEvento(ev) {
+  let color = '#64748b';
+  let titulo = ev.evento;
+  let det = '';
+  switch (ev.evento) {
+    case 'sessionStart': color = '#a78bfa'; titulo = 'Inicio de sesión'; det = ev.prompt ?? ''; break;
+    case 'userPromptSubmitted': color = '#a78bfa'; titulo = ev.padre ? `📨 Instrucciones a ${ev.agente ?? 'subagente'}` : '👤 Prompt del usuario'; det = ev.prompt ?? ''; break;
+    case 'corridaIniciada': color = '#38bdf8'; titulo = `▶ Corrida ${ev.corrida} iniciada`; break;
+    case 'verificacionIniciada': color = '#38bdf8'; titulo = `🛠 El pipeline verifica ${ev.fase}`; det = ev.comando ?? ''; break;
+    case 'verificacion': color = ev.decision === 'ok' ? '#22c55e' : ev.decision === 'entorno' ? '#f59e0b' : '#ef4444'; titulo = `${ev.decision === 'ok' ? '✔' : ev.decision === 'entorno' ? '⚠' : '✗'} Verificación ${ev.fase}: ${ev.motivo ?? ''}`; det = [ev.comando, ev.resultado].filter(Boolean).join('\n'); break;
+    case 'preToolUse':
+      if (ev.decision === 'deny') { color = '#ef4444'; titulo = `⛔ Bloqueado: ${ev.herramienta}`; det = `${ev.motivo ?? ''}\n${resumenArgs(ev)}`; }
+      else if (ev.decision === 'fase-iniciada') { color = '#38bdf8'; titulo = `▶ ${ev.fase} delegada`; det = resumenArgs(ev); }
+      else return '';
+      break;
+    case 'postToolUse':
+      if (/^(task|runsubagent|run_subagent|agent)$/i.test(ev.herramienta ?? '') && ev.fase) { color = '#38bdf8'; titulo = `↩ ${ev.fase} devuelta al orquestador${ev.decision ? ` · ${ev.decision}` : ''}`; det = ev.resultado ?? ''; break; }
+      color = ev.tipoResultado === 'failure' ? '#f59e0b' : '#475569'; titulo = `🔧 ${ev.herramienta}${ev.agente ? ` · ${ev.agente}` : ''}`; det = resumenArgs(ev); break;
+    case 'postToolUseFailure': color = '#f59e0b'; titulo = `⚠ ${ev.herramienta} falló`; det = `${resumenArgs(ev)}\n${ev.resultado ?? ''}`; break;
+    case 'subagentStart': color = '#38bdf8'; titulo = `🤖 Subagente ${ev.agente} inicia${ev.fase ? ` (${ev.fase})` : ''}`; break;
+    case 'subagentStop': color = ev.decision === 'fallo' ? '#ef4444' : ev.decision === 'block' ? '#f59e0b' : '#22c55e'; titulo = `🤖 ${ev.agente} termina${ev.fase ? ` ${ev.fase}: ${ev.decision ?? ''}` : ''}`; det = ev.motivo ?? (ev.resultado ?? '').slice(0, 400); break;
+    case 'agentStop': color = '#22c55e'; titulo = '■ Turno del agente terminado'; break;
+    case 'errorOccurred': color = '#ef4444'; titulo = '❌ Error'; det = ev.resultado ?? ''; break;
+    case 'sessionEnd': color = '#a78bfa'; titulo = `Fin de sesión ${ev.motivoFin ?? ''}`; break;
+    case 'planAprobado': color = '#f59e0b'; titulo = '✋ Plan aprobado desde el dashboard'; break;
+    default:
+  }
+  if (ev.errorHook) det += `\n[error del hook] ${ev.errorHook}`;
+  return `<li style="--c:${color}"><span class="h">${esc(hora(ev.t))}</span>${esc(titulo)}${ev.fase && !titulo.includes(ev.fase) ? ` <span class="chip">${esc(ev.fase)}</span>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}</li>`;
+}
+
+function paneTl(eventos) {
+  const f = vista.filtro.toLowerCase();
+  const filtrados = eventos.filter((e) => !f || JSON.stringify(e).toLowerCase().includes(f));
+  const html = filtrados.map(lineaEvento).filter(Boolean).join('');
+  return `<div class="filtros"><label>Filtrar</label><input id="filtro" value="${esc(vista.filtro)}" placeholder="herramienta, archivo, agente…"><span class="sutil">${filtrados.length} eventos · clic en una línea para ver más</span></div><ul class="tl">${html || '<li>Sin eventos.</li>'}</ul>`;
+}
+
+function paneArch(eventos) {
+  const filas = new Map();
+  for (const ev of eventos) {
+    if (!ev.archivos?.length || ev.evento !== 'postToolUse') continue;
+    for (const a of ev.archivos) {
+      const k = a.toLowerCase();
+      const r = filas.get(k) ?? { archivo: a, fases: new Set(), veces: 0, ultima: ev.t, agentes: new Set() };
+      r.veces += 1;
+      r.ultima = ev.t;
+      if (ev.fase) r.fases.add(ev.fase);
+      if (ev.agente) r.agentes.add(ev.agente);
+      filas.set(k, r);
+    }
+  }
+  const bloqueados = eventos.filter((e) => e.decision === 'deny' && e.archivos?.length);
+  if (!filas.size && !bloqueados.length) return nada('Ningún archivo editado todavía.');
+  let html = '<table class="dt"><tr><th>Archivo</th><th>Fases</th><th>Agentes</th><th>Ediciones</th><th>Última</th></tr>';
+  for (const r of filas.values()) html += `<tr><td><code>${esc(r.archivo)}</code></td><td>${esc([...r.fases].join(', '))}</td><td>${esc([...r.agentes].join(', '))}</td><td>${r.veces}</td><td>${esc(hora(r.ultima))}</td></tr>`;
+  html += '</table>';
+  if (bloqueados.length) html += `<h5>Ediciones bloqueadas por el pipeline</h5><table class="dt"><tr><th>Hora</th><th>Fase</th><th>Archivo</th><th>Motivo</th></tr>${bloqueados.map((b) => `<tr><td>${esc(hora(b.t))}</td><td>${esc(b.fase)}</td><td><code>${esc(b.archivos.join(', '))}</code></td><td>${esc(b.motivo)}</td></tr>`).join('')}</table>`;
+  return html;
+}
+
+function paneFin(d) {
+  if (d.resumen) return `<div class="texto">${esc(d.resumen)}</div>`;
+  const ultima = [...FASES].reverse().find(([id]) => d.respuestas[id]);
+  return ultima ? `<div class="sutil" style="margin-bottom:6px">Todavía no hay resumen final (F9). Última respuesta: ${ultima[0]}.</div><div class="texto">${esc(d.respuestas[ultima[0]])}</div>` : nada('Todavía no hay respuestas.');
+}
+
+function paneFase(d, id) {
+  const e = d.estado;
+  if (id === 'F9') return paneFin(d);
+  const f = e.fases[id];
+  const c = e.contratos?.[id];
+  let html = `<h5>${id} · ${esc(FASES.find((x) => x[0] === id)?.[1])} — ${esc(f.agenteReal || f.agente || 'sin agente')}</h5>`;
+  html += `<div>Estado: <b>${esc(f.estado)}</b>${f.motivo ? ` · ${esc(f.motivo)}` : ''} · intentos ${f.intentos}${f.inicio ? ` · ${esc(duracion(f.inicio, f.fin))}` : ''}</div>`;
+  if (c) {
+    html += `<h5>Contrato</h5><div>${tg(c.status, c.status === 'completed' ? 't-ok' : 't-me')} ${esc(c.summary)}${c.generadoPor ? ' <span class="sutil">(armado por el pipeline: el agente no entregó el bloque)</span>' : ''}</div>`;
+    if (c.checks?.length) html += `<table class="dt" style="margin-top:6px"><tr><th>Check</th><th></th><th>Evidencia</th></tr>${c.checks.map((k) => `<tr><td>${esc(k.id)}</td><td>${k.passed ? '✓' : '✗'}</td><td>${esc(k.evidence)}</td></tr>`).join('')}</table>`;
+    if (c.pending?.length) html += `<h5>Pendientes</h5><ul>${c.pending.map((p) => `<li>${esc(typeof p === 'string' ? p : JSON.stringify(p))}</li>`).join('')}</ul>`;
+    html += `<details><summary>Datos del contrato (JSON)</summary><div class="texto">${esc(JSON.stringify(c.data, null, 2))}</div></details>`;
+  }
+  const ci = (n) => d.consumo?.fases?.[id]?.intentos.find((i) => i.intento === n);
+  if (f.historial?.length) html += `<h5>Intentos</h5><table class="dt"><tr><th>#</th><th>Resultado</th><th>Motivo</th><th>Duración</th><th>Créditos</th><th>Tokens</th></tr>${f.historial.map((h) => `<tr><td>${h.intento}</td><td>${esc(h.resultado)}</td><td>${esc(h.motivo)}</td><td>${esc(duracion(h.inicio, h.fin))}</td><td>${ci(h.intento) ? cred(ci(h.intento).creditos) : '—'}</td><td>${ci(h.intento) ? tok(ci(h.intento).entrada + ci(h.intento).salida) : '—'}</td></tr>`).join('')}</table>`;
+  if (d.respuestas[id]) html += `<details open><summary>Respuesta del agente</summary><div class="texto">${esc(d.respuestas[id])}</div></details>`;
+  const evs = d.eventos.filter((x) => x.fase === id);
+  if (evs.length) html += `<details><summary>Eventos de la fase (${evs.length})</summary><ul class="tl">${evs.map(lineaEvento).filter(Boolean).join('')}</ul></details>`;
+  return html;
+}
+
+function renderCorrida() {
+  const d = vista.detalle;
+  const e = d.estado;
+  const panes = { plan: () => panePlan(e), seg: () => paneSeg(e), qa: () => paneQa(e), cr: () => paneCr(e), tl: () => paneTl(d.eventos), arch: () => paneArch(d.eventos), consumo: () => paneConsumo(d), fin: () => paneFin(d) };
+  const contenido = vista.fase ? paneFase(d, vista.fase) : panes[vista.tab]();
+  $('#principal').innerHTML = `
+    <div class="d-head"><div><h3>${esc(e.requerimiento || `Corrida ${e.runId}`)}</h3><div class="chips">${chipsCorrida(d)}</div></div><span class="sutil mono">${esc(e.runId)}</span></div>
+    ${aviso(d)}
+    ${pipeline(e, d.consumo)}
+    <div class="tabs">${TABS.map(([k, t]) => `<button class="tab${!vista.fase && vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(t)}</button>`).join('')}${vista.fase ? `<button class="tab on">Fase ${esc(vista.fase)}</button>` : ''}</div>
+    <div class="pane">${contenido}</div>`;
+}
+
+function renderSesion() {
+  const s = vista.sesiones.find((x) => `sesion/${x.id}` === vista.sel);
+  const ev = vista.eventos;
+  const herramientas = ev.filter((x) => x.evento === 'postToolUse').length;
+  const agentes = new Set(ev.filter((x) => x.evento === 'subagentStart').map((x) => x.agente));
+  const chips = [base(s?.proyecto), `⏱ ${duracion(ev[0]?.t, ev.at(-1)?.t)}`, `🔧 ${herramientas} herramientas`, `🤖 ${agentes.size} subagentes`, s?.errores && `⚠ ${s.errores} errores/bloqueos`].filter(Boolean);
+  $('#principal').innerHTML = `
+    <div class="d-head"><div><h3>${esc(s?.prompt || 'Sesión de Copilot')}</h3><div class="chips">${chips.map((c) => `<span class="chip">${esc(c)}</span>`).join('')}</div></div><span class="sutil mono">${esc(s?.id ?? '')}</span></div>
+    <div class="aviso info">Sesión sin corrida del pipeline: se muestra lo que hizo el agente paso a paso.${agentes.size ? ` Subagentes: ${esc([...agentes].join(', '))}.` : ''}</div>
+    <div class="tabs"><button class="tab${vista.tab !== 'arch' ? ' on' : ''}" data-tab="tl">Línea de tiempo</button><button class="tab${vista.tab === 'arch' ? ' on' : ''}" data-tab="arch">Archivos tocados</button></div>
+    <div class="pane">${vista.tab === 'arch' ? paneArch(ev) : paneTl(ev)}</div>`;
+}
+
+function render() {
+  lado();
+  if (vista.sel?.startsWith('corrida/') && vista.detalle) return renderCorrida();
+  if (vista.sel?.startsWith('sesion/')) return renderSesion();
+  $('#principal').innerHTML = '<div class="vacio">Elige una corrida o una sesión a la izquierda.<br><br>Para iniciar una corrida, en Copilot elige el agente <b>pipeline-de-desarrollo</b> y escribe el requerimiento.</div>';
+}
+
+// ---------- datos ----------
+
+async function cargarLista() {
+  [vista.corridas, vista.sesiones] = await Promise.all([api('/api/corridas'), api('/api/sesiones')]);
+}
+
+async function cargarSeleccion() {
+  if (vista.sel?.startsWith('corrida/')) vista.detalle = await api(`/api/corridas/${encodeURIComponent(vista.sel.slice(8))}`).catch(() => null);
+  else if (vista.sel?.startsWith('sesion/')) vista.eventos = await api(`/api/sesiones/${encodeURIComponent(vista.sel.slice(7))}/eventos`).catch(() => []);
+}
+
+async function navegar() {
+  const h = decodeURIComponent(location.hash.slice(1));
+  if (h !== vista.sel) {
+    vista.sel = h || null;
+    vista.fase = null;
+    vista.tab = h.startsWith('sesion/') ? 'tl' : 'plan';
+  }
+  if (!vista.sel) {
+    await cargarLista();
+    const primero = vista.corridas[0] ? `corrida/${vista.corridas[0].runId}` : vista.sesiones[0] ? `sesion/${vista.sesiones[0].id}` : null;
+    if (primero) { location.hash = primero; return; }
+  }
+  await Promise.all([cargarLista(), cargarSeleccion()]);
+  render();
+}
+
+let pendiente = null;
+function refrescar() {
+  clearTimeout(pendiente);
+  pendiente = setTimeout(async () => {
+    if (document.activeElement?.id === 'filtro') return;
+    await Promise.all([cargarLista(), cargarSeleccion()]).catch(() => {});
+    render();
+  }, 350);
+}
+
+function vivo() {
+  const fuente = new EventSource('/stream');
+  fuente.onopen = () => { $('#conexion').style.background = '#22c55e'; };
+  fuente.onerror = () => { $('#conexion').style.background = '#ef4444'; };
+  fuente.addEventListener('evento', refrescar);
+}
+
+document.addEventListener('click', async (ev) => {
+  const t = ev.target.closest('[data-tab],[data-fase],#aprobar,.tl li');
+  if (!t) return;
+  if (t.dataset.tab) { vista.tab = t.dataset.tab; vista.fase = null; render(); }
+  else if (t.dataset.fase) { vista.fase = vista.fase === t.dataset.fase ? null : t.dataset.fase; render(); }
+  else if (t.id === 'aprobar') {
+    t.disabled = true;
+    try {
+      await api(`/api/corridas/${encodeURIComponent(vista.detalle.estado.runId)}/aprobar`, { method: 'POST', headers: { 'x-pdd': '1' } });
+      refrescar();
+    } catch (e) {
+      alert(`No se pudo aprobar: ${e.message}`);
+      t.disabled = false;
+    }
+  } else t.classList.toggle('abre');
+});
+
+document.addEventListener('input', (ev) => {
+  if (ev.target.id !== 'filtro') return;
+  vista.filtro = ev.target.value;
+  const pos = ev.target.selectionStart;
+  render();
+  const f = $('#filtro');
+  f.focus();
+  f.setSelectionRange(pos, pos);
+});
+
+window.addEventListener('hashchange', navegar);
+navegar();
+vivo();

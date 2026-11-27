@@ -1,0 +1,19 @@
+{
+  "name": "pipeline-de-desarrollo",
+  "version": "0.1.0",
+  "description": "Pipeline de desarrollo con agentes de Copilot: fases fijas, agentes intercambiables, puntos de control por hooks y dashboard en vivo.",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "pdd": "bin/pdd.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/",
+    "servidor": "node server/server.mjs",
+    "instalar": "node bin/pdd.mjs instalar",
+    "desinstalar": "node bin/pdd.mjs desinstalar"
+  }
+}

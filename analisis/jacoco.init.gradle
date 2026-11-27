@@ -1,0 +1,11 @@
+// Lo aplica "pdd verificar" con --init-script: activa JaCoCo y su reporte XML sin tocar el build del proyecto.
+allprojects {
+    pluginManager.withPlugin('java') {
+        pluginManager.apply('jacoco')
+        tasks.withType(org.gradle.testing.jacoco.tasks.JacocoReport).configureEach {
+            reports {
+                try { xml.required.set(true) } catch (ignored) { xml.enabled = true }
+            }
+        }
+    }
+}
