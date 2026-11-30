@@ -120,3 +120,23 @@ test('dashboard: si nadie decide a tiempo, pasa a aprobar en el chat', async (t)
   assert.match(r.permissionDecisionReason, /no decidió el plan[\s\S]*aprobar_plan/);
   assert.equal(c.estado().aprobarEn, 'chat');
 });
+
+test('dashboard: permitir escribir documentos entre fases solo lo da el usuario; el código sigue bloqueado', async (t) => {
+  const c = preparar(t);
+  await c.listo;
+  const md = { toolName: 'create', toolArgs: { path: 'docs/HU-7-refinada.md', file_text: 'x' } };
+  const negadoMd = c.hook('preToolUse', md);
+  assert.ok(negado(negadoMd));
+  assert.match(negadoMd.permissionDecisionReason, /Permitir escribir documentos|pdd escritura docs/);
+  assert.ok(negado(c.hook('preToolUse', { toolName: 'powershell', toolArgs: { command: `node "${RAIZ}\\bin\\pdd.mjs" escritura docs` } })), 'el agente no se da el permiso');
+  assert.ok(negado(c.hook('preToolUse', { toolName: 'powershell', toolArgs: { command: `curl -X POST http://127.0.0.1/api/corridas/${c.runId}/escritura` } })), 'ni por la API');
+
+  assert.equal((await c.orden('escritura')).codigo, 200);
+  assert.deepEqual(c.hook('preToolUse', md), {});
+  assert.ok(negado(c.hook('preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } })), 'el código sigue gobernado por las fases');
+  assert.match(c.hook('postToolUse', { toolName: 'create', toolArgs: md.toolArgs, toolResult: { resultType: 'success' } }).additionalContext, /habilitó la escritura de documentos/);
+  assert.equal(c.estado().autonomia, 'supervisado', 'no cambia la autonomía');
+
+  assert.equal((await c.orden('solo-lectura')).codigo, 200);
+  assert.ok(negado(c.hook('preToolUse', md)));
+});

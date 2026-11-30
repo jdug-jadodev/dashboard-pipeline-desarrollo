@@ -145,6 +145,7 @@ function panelControl(d) {
     html += `<div class="fila"><input id="instruccion" placeholder="Instrucción para el agente que esté trabajando (p. ej. «no toques el handler», «usa el validador existente»)…" value="${esc(vista.borrador.instruccion ?? '')}">
       <button class="btn" data-orden="instruccion">Enviar</button>
       ${d.control?.pausa ? '<button class="btn sec" data-orden="reanudar">▶ Reanudar</button>' : '<button class="btn sec" data-orden="pausar">⏸ Pausar</button>'}
+      ${d.control?.escritura ? '<button class="btn" data-orden="solo-lectura" title="Los agentes pueden escribir documentos (.md, diagramas) aunque no haya fase en curso">🔒 Volver a solo lectura</button>' : '<button class="btn sec" data-orden="escritura" title="Permite que los agentes escriban documentos (.md, diagramas) entre fases. El código sigue gobernado por las fases; no cambia la autonomía">✍ Permitir escribir documentos</button>'}
       <button class="btn mal" data-orden="detener">⏹ Detener</button>
       <button class="btn sec" id="sonido" title="Avisos con sonido">${vista.sonido ? '🔔' : '🔕'}</button></div>`;
   }
@@ -442,7 +443,7 @@ function lineaEvento(ev) {
     case 'sessionEnd': color = '#a78bfa'; titulo = `Fin de sesión ${ev.motivoFin ?? ''}`; break;
     case 'planAprobado': color = '#f59e0b'; titulo = '✋ Plan aprobado desde el dashboard'; break;
     case 'control': {
-      const t = { aprobar: '✋ Aprobaste el plan', rechazar: '✋ Rechazaste el plan', instruccion: '💬 Enviaste una instrucción', pausar: '⏸ Pausaste la corrida', reanudar: '▶ Reanudaste la corrida', detener: '⏹ Detuviste la corrida' };
+      const t = { aprobar: '✋ Aprobaste el plan', rechazar: '✋ Rechazaste el plan', instruccion: '💬 Enviaste una instrucción', pausar: '⏸ Pausaste la corrida', reanudar: '▶ Reanudaste la corrida', detener: '⏹ Detuviste la corrida', escritura: '✍ Permitiste escribir documentos', 'solo-lectura': '🔒 Volviste a solo lectura' };
       color = ev.accion === 'rechazar' || ev.accion === 'detener' ? '#ef4444' : '#f59e0b'; titulo = `${t[ev.accion] ?? ev.accion} (dashboard)`; det = ev.texto ?? ''; break;
     }
     case 'retenido': color = '#f59e0b'; titulo = ev.motivo === 'pausa' ? `⏸ Agente retenido por la pausa · ${ev.herramienta ?? ''}` : '✋ Delegación de F5 retenida hasta tu decisión'; break;
@@ -640,6 +641,8 @@ async function ordenar(boton) {
     const nota = prompt('¿Detener la corrida? El agente no podrá editar, ejecutar ni delegar más. Motivo (opcional):', '');
     if (nota === null) return;
     texto = nota.trim();
+  } else if (accion === 'escritura') {
+    if (!confirm('¿Permitir que los agentes escriban documentos (.md, diagramas) aunque no haya una fase en curso?\nEl código sigue bloqueado según la fase y la autonomía no cambia. Puedes volver a solo lectura cuando quieras.')) return;
   } else if (accion === 'pausar') texto = '';
   boton.disabled = true;
   try {

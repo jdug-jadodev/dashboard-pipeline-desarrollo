@@ -220,3 +220,39 @@ test('otra sesión no queda gobernada por la corrida y el hook nunca falla con e
   assert.equal(r.status, 0);
   assert.deepEqual(JSON.parse(r.stdout), {});
 });
+
+test('fase en segundo plano: el aviso no la cierra, subagentStop sí, avisa al orquestador y una ronda retomada la reabre', (t) => {
+  const p = proyectoTemporal({ claude: ['epicureo', 'archi', 'builder', 'ranger'], config: CONFIG });
+  t.after(p.limpiar);
+  const ini = pdd(p, 'iniciar', '--titulo', 'HU-9');
+  const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
+  const dir = path.join(p.proyecto, '.pipeline-de-desarrollo', 'runs', runId);
+
+  hook(p, 'preToolUse', tarea(runId, 'F1', 'epicureo'));
+  hook(p, 'subagentStart', { agentName: 'epicureo', agentId: 'e1', parentAgentId: 's1' });
+  const fondo = hook(p, 'postToolUse', { ...tarea(runId, 'F1', 'epicureo'), toolResult: { resultType: 'success', textResultForLlm: 'Agent moved to background (agent_id: e1). You will be notified when it completes.' } });
+  assert.match(fondo.additionalContext, /segundo plano/);
+  assert.equal(estado(p, runId).fases.F1.estado, 'en_curso');
+  assert.equal(estado(p, runId).faseActiva, 'F1');
+
+  const f1 = bloque({ fase: 'F1', status: 'completed', summary: 'refinada v1', data: { ambiguedad: 0.1, criterios: ['c1'], preguntas: [] } });
+  assert.match(hook(p, 'subagentStop', { agentName: 'epicureo', response: f1 }).modifiedResponse, /Resultado F1: ok[\s\S]*Traza completa de F1: .*F1-refinar\.md/);
+  assert.match(fs.readFileSync(path.join(dir, 'F1-refinar.md'), 'utf8'), /# F1 · Refinamiento[\s\S]*refinada v1[\s\S]*Respuesta completa del agente/);
+  assert.match(hook(p, 'userPromptSubmitted', { prompt: '<system_notification> Agent "epicureo" is now idle.' }).additionalContext, /F1 · Refinamiento terminó[\s\S]*Siguiente: delega F2/);
+  assert.equal(hook(p, 'userPromptSubmitted', { prompt: 'hola' }).additionalContext, undefined, 'el aviso se entrega una sola vez');
+
+  const ronda = hook(p, 'userPromptSubmitted', { sessionId: 'e1', parentAgentId: 's1', agentId: 'e1', agentName: 'epicureo', prompt: 'El usuario responde: sí aplica a todos' });
+  assert.match(ronda.additionalContext, /F1 · Refinamiento · ronda 2[\s\S]*```pipeline-de-desarrollo/);
+  assert.equal(estado(p, runId).faseActiva, 'F1');
+  const f1b = bloque({ fase: 'F1', status: 'completed', summary: 'refinada v2', data: { ambiguedad: 0, criterios: ['c1', 'c2'], preguntas: [] } });
+  hook(p, 'subagentStop', { agentName: 'epicureo', response: f1b });
+  const e = estado(p, runId);
+  assert.equal(e.fases.F1.estado, 'ok');
+  assert.equal(e.fases.F1.rondas, 2);
+  assert.equal(e.contratos.F1.summary, 'refinada v2');
+  assert.ok(fs.existsSync(path.join(dir, 'F1.intento1.ronda2.respuesta.md')));
+  assert.match(fs.readFileSync(path.join(dir, 'F1-refinar.md'), 'utf8'), /refinada v2[\s\S]*ronda 1: ok[\s\S]*ronda 2: ok/);
+
+  hook(p, 'preToolUse', tarea(runId, 'F2', 'archi'));
+  assert.match(hook(p, 'subagentStart', { agentName: 'archi' }).additionalContext, /Trazas de las fases anteriores[\s\S]*F1-refinar\.md/);
+});

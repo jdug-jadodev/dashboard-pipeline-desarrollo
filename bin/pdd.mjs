@@ -12,7 +12,7 @@ import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, mar
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
-import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, parsearRemoto, probar } from '../lib/azure.mjs';
+import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 
@@ -340,8 +340,11 @@ async function servidorCmd() {
 function orgDe(o, proyecto) {
   if (typeof o.org === 'string' && o.org) return o.org;
   const r = parsearRemoto(remoto(proyecto));
-  if (!r) throw new Error('no sé qué organización de Azure DevOps usar: el remoto origin de este repositorio no es de Azure DevOps. Agrega --org <organización>.');
-  return r.org;
+  if (r) return r.org;
+  const conectadas = organizacionesConectadas();
+  if (conectadas.length === 1) return conectadas[0];
+  if (!conectadas.length) throw new Error('no hay ninguna organización de Azure DevOps conectada. Ejecuta: pdd azure conectar --org <organización>');
+  throw new Error(`el remoto origin de este repositorio no es de Azure DevOps y tienes varias organizaciones conectadas (${conectadas.join(', ')}). Agrega --org <organización>.`);
 }
 
 // Lee el PAT sin mostrarlo en pantalla. También acepta el PAT por stdin (pdd azure conectar < archivo).
@@ -369,10 +372,11 @@ function leerOculto(pregunta) {
       if (error) mal(error); else ok(valor.trim());
     };
     function alTeclear(c) {
-      for (const ch of c) {
+      for (const ch of c.replace(/\u001b\[20[01]~/g, '')) {
         if (ch === '\r' || ch === '\n') return fin(t);
         if (ch === '\u0003') return fin('', new Error('cancelado'));
         if (ch === '\u0008' || ch === '\u007f') { if (t) { t = t.slice(0, -1); process.stdout.write('\b \b'); } continue; }
+        if (ch < ' ') continue;
         t += ch;
         process.stdout.write('*');
       }
@@ -397,6 +401,11 @@ async function azureCmd(o) {
     console.log(`Organización: ${org}\nCrea un PAT en https://dev.azure.com/${org}/_usersSettings/tokens con los permisos:\n  · Work Items: Read\n  · Code: Read & Write\nSe guarda cifrado con DPAPI (solo tu usuario de Windows en este equipo puede leerlo) en ~/.pipeline-de-desarrollo/azure.json.`);
     const pat = await leerOculto('PAT: ');
     if (!pat) { console.log('No escribiste ningún PAT.'); process.exitCode = 1; return; }
+    if (!/^[A-Za-z0-9]{40,100}$/.test(pat)) {
+      console.log(`✗ Eso no parece un PAT (${pat.length} caracteres${/\s/.test(pat) ? ', con espacios' : ''}). Un PAT de Azure DevOps tiene entre 52 y 84 letras y números, sin espacios. Copia solo el token.`);
+      process.exitCode = 1;
+      return;
+    }
     try {
       const { usuario } = await probar(org, pat);
       guardarPat(org, pat, usuario);
@@ -472,10 +481,39 @@ async function prCmd(o) {
   }
 }
 
+// Solo el usuario: el hook niega este comando a los agentes.
+async function escrituraCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const modo = o._[1];
+  if (!['docs', 'no'].includes(modo)) {
+    console.log('Uso: pdd escritura docs|no [--corrida <id>]\n  docs  los agentes pueden escribir documentos (.md, diagramas) aunque no haya fase en curso\n  no    vuelve a solo lectura');
+    process.exitCode = 1;
+    return;
+  }
+  const accion = modo === 'docs' ? 'escritura' : 'solo-lectura';
+  await servidorArriba();
+  try {
+    const r = await fetch(`http://127.0.0.1:${PUERTO}/api/corridas/${encodeURIComponent(e.runId)}/${accion}`, {
+      method: 'POST', headers: { 'x-pdd': '1', 'content-type': 'application/json' }, body: JSON.stringify({ texto: typeof o.nota === 'string' ? o.nota : '' }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  } catch (err) {
+    console.log(`✗ No se pudo cambiar el permiso: ${err.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  console.log(modo === 'docs'
+    ? `✍ ${e.runId}: los agentes ya pueden escribir documentos (.md, diagramas). El código sigue gobernado por las fases. Vuelve con: pdd escritura no`
+    : `🔒 ${e.runId}: solo lectura fuera de las fases que permiten escribir.`);
+}
+
 const AYUDA = `pdd <comando>
   iniciar [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida (--item lee el work item de Azure DevOps)
   estado [--json]          fases y resultado de la corrida actual
   aprobar                  aprueba el plan manualmente (solo humano)
+  escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
   consumo [--json]         tokens y créditos por fase, agente e intento (sesiones de Copilot CLI)
   pr [--destino <rama>] [--origen <rama>] [--titulo "..."] [--todos]   commit, push y pull request en Azure DevOps
@@ -488,7 +526,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks y agente en ~/.copilot (--completo registra también lecturas; más lento)
   desinstalar              quita hooks y agente de ~/.copilot`;
 
-const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

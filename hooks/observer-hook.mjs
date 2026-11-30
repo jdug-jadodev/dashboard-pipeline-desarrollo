@@ -4,14 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { archivoEstado, dirCorrida, dirDatos, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { fase as defFase } from '../lib/fases.mjs';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
-import { instrucciones } from '../lib/instrucciones.mjs';
+import { instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
 import { prepararCarpetas } from '../lib/verificar.mjs';
 import { diff } from '../lib/git.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
-  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, esAfirmativo, generalDe, guardar,
-  iniciarFase, permisoComando, permisoEdicion, puedeIniciar, siguiente,
+  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, esAfirmativo, faseRetomable, generalDe, guardar,
+  iniciarFase, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, retomarFase, rutaTraza, siguiente,
 } from '../lib/estado.mjs';
 import { normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
 
@@ -86,22 +86,56 @@ function ajena(estado, ctx) {
   return Boolean(estado.sessionId && ctx.sesion && !gobierna(estado, ctx));
 }
 
+// Traza legible de la fase: el siguiente agente (y el usuario) la leen en vez de depender de lo que resuma el orquestador.
+function textoTraza(estado, faseId, contrato, respuesta) {
+  const f = estado.fases[faseId];
+  const d = defFase(faseId);
+  const ultimo = f.historial.at(-1) ?? {};
+  const lista = (titulo, xs) => (Array.isArray(xs) && xs.length ? `\n## ${titulo}\n${xs.map((x) => `- ${typeof x === 'string' ? x : JSON.stringify(x)}`).join('\n')}\n` : '');
+  return [
+    `# ${faseId} · ${d.nombre}`,
+    '',
+    `| | |`,
+    `|---|---|`,
+    `| Corrida | ${estado.runId} |`,
+    `| Requerimiento | ${String(estado.requerimiento ?? '').replace(/\|/g, '/')} |`,
+    estado.item?.id ? `| Work item | ${estado.item.tipo ?? ''} ${estado.item.id} |` : null,
+    `| Agente | ${f.agenteReal ?? f.agente} |`,
+    `| Intento · ronda | ${f.intentos} · ${f.rondas ?? 1} |`,
+    `| Inicio – fin | ${ultimo.inicio ?? f.inicio ?? ''} – ${ultimo.fin ?? f.fin ?? ''} |`,
+    `| Resultado | ${ultimo.resultado ?? f.estado}${ultimo.motivo ? ` · ${String(ultimo.motivo).replace(/\|/g, '/')}` : ''} |`,
+    '',
+    contrato?.summary ? `## Resumen\n${contrato.summary}\n` : null,
+    lista('Pendientes', contrato?.pending),
+    `## Respuesta completa del agente\n\n${String(respuesta ?? '').trim() || '(sin respuesta)'}\n`,
+    f.historial.length > 1 ? `## Historial\n${f.historial.map((h) => `- intento ${h.intento} · ronda ${h.ronda ?? 1}: ${h.resultado}${h.motivo ? ` (${h.motivo})` : ''} · ${h.fin ?? ''}`).join('\n')}\n` : null,
+  ].filter((x) => x !== null).join('\n');
+}
+
 function guardarContrato(estado, faseId, contrato, respuesta) {
   const dir = dirCorrida(estado.proyecto, estado.runId);
-  const intento = estado.fases[faseId].intentos;
+  const f = estado.fases[faseId];
+  const sufijo = (f.rondas ?? 1) > 1 ? `.ronda${f.rondas}` : '';
   escribirJson(path.join(dir, `${faseId}.json`), contrato);
   fs.writeFileSync(path.join(dir, `${faseId}.respuesta.md`), String(respuesta ?? ''));
-  fs.writeFileSync(path.join(dir, `${faseId}.intento${intento}.respuesta.md`), String(respuesta ?? ''));
+  fs.writeFileSync(path.join(dir, `${faseId}.intento${f.intentos}${sufijo}.respuesta.md`), String(respuesta ?? ''));
+  fs.writeFileSync(path.join(dir, nombreTraza(faseId)), textoTraza(estado, faseId, contrato, respuesta));
+  f.traza = rutaTraza(estado, faseId);
 }
 
 function cerrar(estado, faseId, respuesta, contrato) {
   const ev = evaluar(faseId, contrato, generalDe(estado), { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
+  const sig = cerrarFase(estado, faseId, contrato, ev);
   guardarContrato(estado, faseId, contrato, respuesta);
-  const texto = cerrarFase(estado, faseId, contrato, ev);
+  const texto = `${sig}\nTraza completa de ${faseId}: ${estado.fases[faseId].traza}`;
   guardar(estado);
   registrarCorrida({ runId: estado.runId, proyecto: estado.proyecto, estado: estado.estado, actualizada: estado.actualizada });
   return { ev, texto };
 }
+
+// Copilot CLI pasa a segundo plano un subagente "sync" que tarda; la herramienta devuelve un aviso, no el resultado.
+const RE_SEGUNDO_PLANO = /moved to background|running in the background|agent is (still )?(actively )?working/i;
+const esSegundoPlano = (texto) => RE_SEGUNDO_PLANO.test(texto) && !/```pipeline-de-desarrollo/.test(texto);
 
 function contratoFinal(faseId, respuesta, opciones) {
   const { contrato, error } = extraer(respuesta);
@@ -264,7 +298,7 @@ function preToolUse(p, ctx) {
   if (RE_EDICION.test(herramienta)) {
     const rutas = rutasDe(args);
     ctx.extra.archivos = rutas;
-    r = permisoEdicion(estado, rutas.length ? rutas : ['']);
+    r = permisoEdicion(estado, rutas.length ? rutas : [''], leerControl(estado).escritura);
   } else if (RE_SHELL.test(herramienta)) {
     r = permisoComando(estado, args?.command ?? args?.cmd ?? args?.input ?? (typeof args === 'string' ? args : ''));
   }
@@ -314,10 +348,30 @@ function subagentStop(p, ctx) {
       reason: `[pipeline-de-desarrollo] Para cerrar ${faseId} · ${defFase(faseId).nombre} falta el contrato de la fase: ${faltan.join('; ')}. Termina tu respuesta con el bloque \`\`\`pipeline-de-desarrollo {JSON}\`\`\` tal como se indicó al inicio.`,
     };
   }
+  // Si la fase siguió en segundo plano o es una ronda retomada, el orquestador no recibe este cierre por la herramienta task.
+  const avisar = Boolean(f.segundoPlano || f.retomada);
+  f.segundoPlano = false;
+  f.retomada = false;
   const { ev, texto } = cerrar(estado, faseId, respuesta, contrato);
+  if (avisar) {
+    estado.avisoOrquestador = { fase: faseId, texto: `${faseId} · ${defFase(faseId).nombre} terminó (ronda ${f.rondas ?? 1}). ${texto}` };
+    guardar(estado);
+  }
   ctx.extra.decision = ev.resultado;
   ctx.extra.motivo = ev.motivo;
   return { modifiedResponse: `${respuesta}\n\n---\n[pipeline-de-desarrollo] ${texto}` };
+}
+
+// El aviso de cierre llega al orquestador (no a un subagente) en su siguiente turno o herramienta.
+function entregarAviso(evento, p, ctx, salida) {
+  const estado = ctx.estado;
+  if (!estado?.avisoOrquestador || ctx.padre) return salida;
+  if (estado.sessionId && ctx.sesion !== estado.sessionId) return salida;
+  const { texto } = estado.avisoOrquestador;
+  estado.avisoOrquestador = null;
+  guardar(estado);
+  ctx.extra.aviso = true;
+  return agregarContexto(evento, salida, `[pipeline-de-desarrollo] ${texto}`);
 }
 
 function postToolUse(p, ctx) {
@@ -331,6 +385,18 @@ function postToolUse(p, ctx) {
     Object.assign(ctx.extra, { corrida: runId, fase: faseId });
     const estado = leerJson(archivoEstado(ctx.proyecto, runId));
     if (!estado || estado.faseActiva !== faseId) return {};
+    if (esSegundoPlano(texto)) {
+      const f = estado.fases[faseId];
+      f.segundoPlano = true;
+      const id = texto.match(/agent_id:\s*([\w-]+)/i)?.[1];
+      if (id && !f.agentId) f.agentId = id;
+      if (id && !(estado.subagentes ?? []).includes(id)) estado.subagentes = [...(estado.subagentes ?? []), id];
+      guardar(estado);
+      ctx.extra.decision = 'segundo-plano';
+      return salidaVsCode('postToolUse', {
+        additionalContext: `[pipeline-de-desarrollo] ${faseId} sigue en curso en segundo plano: el agente aún no terminó. Espera su notificación o usa read_agent; el pipeline cierra ${faseId} cuando el agente termine y te avisa. No delegues otra fase ni escribas sus resultados tú mismo mientras tanto.`,
+      });
+    }
     const { contrato } = contratoFinal(faseId, texto);
     const { ev, texto: sig } = cerrar(estado, faseId, texto, contrato);
     ctx.extra.decision = ev.resultado;
@@ -365,6 +431,15 @@ function userPromptSubmitted(p, ctx) {
   const estado = ctx.estado;
   if (!gobierna(estado, ctx)) return {};
   ctx.extra.corrida = estado.runId;
+  // El orquestador retomó al mismo subagente (write_agent): es otra ronda de la misma fase, no algo "entre fases".
+  const retomable = ctx.padre ? faseRetomable(estado, p.agentId ?? ctx.sesion) : null;
+  if (retomable) {
+    retomarFase(estado, retomable);
+    guardar(estado);
+    registrarCorrida({ runId: estado.runId, proyecto: estado.proyecto, estado: estado.estado, actualizada: estado.actualizada });
+    Object.assign(ctx.extra, { fase: retomable, decision: 'fase-retomada' });
+    return salidaVsCode('userPromptSubmitted', { additionalContext: recordatorioRonda(retomable, estado) });
+  }
   // El prompt de un subagente lo escribe el orquestador, no la persona.
   const explicito = estado?.aprobarEn === 'chat' || /aprob/i.test(String(p.prompt ?? ''));
   if (!ctx.padre && estado.estado === 'esperando_aprobacion' && explicito && esAfirmativo(p.prompt)) {
@@ -400,6 +475,7 @@ export async function procesar(evento, p) {
     if (['postToolUse', 'userPromptSubmitted'].includes(evento)) {
       ctx.estado = cargarActual(proyecto);
       salida = entregarInstrucciones(evento, p, ctx, salida);
+      salida = entregarAviso(evento, p, ctx, salida);
     }
   } catch (e) {
     ctx.extra.errorHook = String(e?.stack ?? e).slice(0, 1000);

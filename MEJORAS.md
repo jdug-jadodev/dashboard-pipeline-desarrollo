@@ -57,6 +57,12 @@ Reemplazar el texto plano por un resumen tipo reporte, con colores:
 - Consumo: tokens, créditos y tiempo.
 - Siguientes pasos o lo que necesita decisión humana.
 - Se exporta a HTML/PDF con captura.
+- Estilos más amables para leer lo que pediste (hoy es texto plano, difícil de leer):
+  - Markdown renderizado: títulos, tablas, listas y bloques de código con resaltado.
+  - Tarjetas por sección con íconos y colores suaves, tipografía legible e interlineado amplio.
+  - Secciones plegables (resumen arriba, detalle abajo) y botón de copiar.
+  - Tema claro opcional, además del oscuro.
+- Aplica también a la respuesta de cada fase (contrato) y a `pdd item N` (la historia explicada).
 
 ## 4. Agente de code review con criterios propios (F8) ✅ hecho
 - Agente `revisor` (se instala en `~/.copilot/agents`; reemplazable con `revision:` en la config).
@@ -88,11 +94,106 @@ Reemplazar el texto plano por un resumen tipo reporte, con colores:
 - **Front:** navegador headless (Edge/Playwright) recorre el flujo del criterio y guarda capturas de cada paso.
 - Las evidencias se muestran en el dashboard y en el reporte final.
 
-## Orden propuesto
-1. ~~Terminar `pdd verificar` y rehacer la prueba en iconologia~~, ~~consumo de tokens (1)~~ y ~~panel de control (2b)~~ ✅
-2. ~~Revisor con criterios propios (4) + PR a Azure DevOps desde el dashboard (5)~~ ✅
-3. Prueba real con el PAT en iconologia (work item → PR) ← siguiente.
-4. Reducir el contexto del orquestador (34 % del costo).
-5. Respuesta final visual (3) y resto del sonido (2).
-6. Criterios de aceptación con evidencia (6).
-7. Crear work items desde F1 y RAG (M5).
+## 7. Todo desde el dashboard (sin ir y volver a la terminal)
+Hoy varias decisiones esperan en la terminal o en el chat y hay que cambiar de ventana para verlas. La idea es que el dashboard sea el único lugar donde se decide.
+- **Alarma** (sonido + aviso visual parpadeante + notificación del sistema) cada vez que la terminal o el chat espera algo del usuario, no solo en la aprobación del plan:
+  - pregunta de ask_user del orquestador o de un subagente;
+  - propuesta de `.pipeline-de-desarrollo.yml` en la primera corrida;
+  - preguntas de refinamiento de F1;
+  - corrida en pausa que espera "continúa";
+  - corrida detenida o fallida.
+- **Responder desde el dashboard** lo mismo que hoy se responde en la terminal:
+  - aceptar o ajustar la configuración propuesta (agente por fase con listas desplegables);
+  - contestar las preguntas de F1 o de un subagente con un formulario;
+  - "continúa", reintentar una fase o saltarla;
+  - el pipeline retiene al agente mientras espera (como ya hace con la aprobación del plan) y le entrega la respuesta.
+- **Iniciar una corrida desde el dashboard:** número de work item o requerimiento, modo (completo / solo análisis) y autonomía.
+- **Modo solo análisis** (`--solo-analisis`): corre F1–F4 y cierra con el reporte (historia explicada, arquitectura, plan, riesgos de seguridad y cobertura estimada) sin pasar a implementación.
+- Limitación a validar: los permisos de herramientas que pide Copilot CLI (aprobar un comando) los muestra la propia terminal y el hook no los ve; habría que evitarlos con permisos previos o avisar que hay algo pendiente en la terminal.
+
+## 7b. La conversación con el orquestador no se ve en el dashboard 🐞 detectado en prueba real
+- Caso: en una corrida real se le respondieron cosas al orquestador (preguntas, aclaraciones) y en el dashboard no apareció nada.
+- Causas confirmadas con los eventos de la corrida `20261130-114849-f497` (963-csmovilidad). Los datos **sí llegan** (52 eventos, con preguntas y respuestas), pero el dashboard no los muestra:
+  1. **La conversación quedó fuera de F1.** El orquestador delegó F1 una sola vez con `task` (16:49–16:53) y la fase se cerró. Después siguió hablando con el mismo Epicureo durante ~1,5 h retomando el subagente (8 rondas más) sin delegar de nuevo con el marcador. El pipeline lo trató como "entre fases" (`fase=null`), así que nada de eso aparece en la tarjeta de F1, que quedó con 1 intento y un contrato desactualizado.
+  2. **Las preguntas y respuestas de ask_user se ven como "🔧 ask_user"** con el JSON recortado a 300 caracteres. La respuesta del usuario (`resultado`) no se muestra en eventos genéricos.
+  3. **Lo previo a `pdd iniciar`** (pregunta del `.yml`, 16:41–16:48) no tiene corrida y solo aparece en la vista de sesión.
+- Mejora (requisito del usuario: **no mostrar prompts, sino las preguntas que hacen los agentes y lo que contesta el usuario, todo conectado y sin desfases**):
+  - Pestaña **Conversación** por corrida, en orden cronológico:
+    - ❓ cada pregunta de un agente (orquestador o subagente, vía ask_user o como pregunta en su respuesta), renderizada completa con sus opciones;
+    - 👤 la respuesta del usuario pegada a su pregunta (campo por campo si es un formulario, más las notas libres);
+    - quién preguntó, en qué fase e intento, y cuánto tardó el usuario en contestar.
+  - Los prompts internos (orquestador → subagente) no se muestran ahí; quedan solo en la línea de tiempo técnica.
+  - **Todo conectado a la fase correcta:**
+    - las rondas en que el orquestador retoma al mismo subagente (mismo `agentId`) cuentan como nuevos intentos de esa fase, no como "entre fases";
+    - el contrato y el resultado de la fase se actualizan con la última ronda, no con la primera;
+    - la tarjeta de la fase muestra cuántas preguntas hubo y si hay una sin responder.
+  - Lo previo a `pdd iniciar` (pregunta del `.yml`, lectura del work item) entra en una "pre-corrida" que se une a la corrida al crearla.
+  - Las decisiones del usuario (respuestas, aprobación, rechazos, instrucciones) quedan también en la traza `.md` de la fase (7c), para que el siguiente agente las lea.
+  - Indicador "esperando tu respuesta en el chat/terminal" (junto con la alarma de la sección 7) y, más adelante, contestar desde el dashboard.
+  - Prueba con la corrida real de 963-csmovilidad: cada pregunta y respuesta debe aparecer en su fase, sin huecos.
+
+## 7c. Traza en .md por fase (handoff entre agentes) 🐞 detectado en prueba real
+- Caso: F1 (Epicureo) terminó bien, pero el orquestador no pudo guardar `HU-1340486-refinada.md`. El hook lo bloqueó por dos razones:
+  - la corrida estaba en pausa y la pausa retiene cualquier herramienta;
+  - además, entre fases nadie puede escribir fuera de `.pipeline-de-desarrollo/`, y el archivo iba a la raíz del repo.
+- Hoy solo se guarda el contrato JSON de cada fase en `estado.json`. El texto completo del resultado se pierde y la siguiente fase solo recibe lo que el orquestador decida resumirle.
+- Mejora:
+  - Al cerrar cada fase, **el propio pipeline** (el hook en `postToolUse`) escribe `runs/<runId>/F<n>-<clave>.md` con el resultado completo del agente, el contrato, el intento y la hora. No depende del agente ni de la pausa.
+  - Cada fase siguiente recibe en su prompt las rutas de las trazas anteriores que necesita (por ejemplo, F3 lee F1 y F2; F5 lee F3 y F4) y las lee él mismo, en vez de que el orquestador las copie (esto también reduce el contexto del orquestador, punto 4 del orden).
+  - El dashboard muestra y descarga la traza de cada fase.
+  - Opción en la config para copiar también los entregables al repo (por ejemplo `docs/HU-1340486-refinada.md`) cuando el equipo quiera versionarlos.
+
+## 8. Chat de IntelliJ
+- Copilot para JetBrains lee hooks solo de `.github/hooks/` del repo (en preview) y agentes de `.github/agents/`; `pdd instalar` hoy solo escribe en `~/.copilot` (CLI y VS Code).
+- Agregar `pdd instalar --repo`: copia hooks y agentes al `.github/` del repo, excluidos de git en `.git/info/exclude`.
+- Validar qué eventos llegan en JetBrains (sin eventos de subagentes) y si alcanzan para los gates. Mientras tanto, en IntelliJ usar Copilot CLI en la terminal.
+
+## 9. Interfaz gráfica más profesional
+- Sistema de diseño consistente: paleta corporativa sobria, tipografía (Inter/Segoe UI), espaciado y radios uniformes, íconos SVG en vez de emojis.
+- Encabezado con proyecto, rama, work item y estado de la corrida; navegación lateral clara (corridas, sesiones, configuración).
+- Línea de fases tipo *stepper* (F0–F9) con estados, duración y reintentos; tarjetas con jerarquía visual (lo importante arriba, detalle plegable).
+- Tablas y diffs legibles (resaltado de sintaxis, números de línea), estados vacíos y de carga, mensajes de error amables.
+- Tema claro y oscuro, diseño adaptable a pantallas pequeñas y accesibilidad (contraste, teclado).
+- Pantallazos de antes y después para validar con el equipo.
+
+## 10. Borrar conversaciones y corridas del dashboard
+- Botón 🗑 en cada corrida y sesión de la lista lateral, con confirmación; también selección múltiple y "borrar todas las cerradas".
+- Borra: entrada en `~/.pipeline-de-desarrollo/corridas.json`, eventos de la sesión (`eventos/<sesión>.jsonl`) y, opcionalmente, la carpeta `runs/<runId>/` del repo.
+- No permite borrar una corrida en curso (primero se detiene).
+- Opción de archivar en vez de borrar y limpieza automática de corridas de más de N días (`retencion-dias` en la config).
+
+## Prioridades (de la más crítica a la más básica)
+
+### ✅ Hecho
+- `pdd verificar`, consumo de tokens (1), panel de control (2b), revisor F8 (4), work item y PR a Azure DevOps (5).
+
+### 🔴 Crítico: bloquea el uso real o deja resultados incorrectos
+1. ✅ **Publicar los arreglos pendientes** (API `7.1-preview`, validación del PAT, organización por defecto, entrada oculta del PAT).
+2. ✅ **Fases sin desfases (7b, parte "todo conectado"):**
+   - si Copilot pasa la fase a segundo plano, el aviso ya no la cierra: la cierra el `subagentStop` real y el pipeline le avisa al orquestador;
+   - si el orquestador retoma al mismo subagente, es una ronda nueva de la misma fase (`rondas`) y el contrato queda con la última ronda.
+3. ✅ **Traza `.md` por fase (7c):** el pipeline escribe `runs/<runId>/F<n>-<clave>.md` (encabezado, resumen, pendientes, respuesta completa e historial) y la siguiente fase recibe las rutas. Pendiente: verla y descargarla desde el dashboard.
+4. ✅ **Permiso de escritura de documentos controlado por el usuario:** botón «✍ Permitir escribir documentos» / «🔒 Volver a solo lectura» en el dashboard, o `pdd escritura docs|no`. Los agentes pueden escribir .md y diagramas entre fases sin pasar a autónomo; el código sigue gobernado por las fases y ningún agente puede darse el permiso. El orquestador ya no inventa una "pausa" como causa del bloqueo.
+
+### 🟠 Alto: fricción en el uso diario del equipo
+4. **Conversación en el dashboard (7b):** preguntas de los agentes y respuestas del usuario.
+5. **Todo desde el dashboard con alarmas (7)** y **modo solo análisis**.
+6. **Chat de IntelliJ (8):** buena parte del equipo trabaja ahí.
+7. **Prueba real end to end** con Azure real: work item → PR en 963-csmovilidad o iconologia.
+8. **Reducir el contexto del orquestador** (34 % del costo).
+
+### 🟡 Medio: calidad y presentación
+9. **Interfaz más profesional (9)**.
+10. **Respuesta final visual con estilos amables (3)**.
+11. **Plantilla de `criterios-pr.md`** por proyecto (4, pendiente).
+
+### 🟢 Básico: comodidad
+12. **Borrar conversaciones y corridas (10)**.
+13. **Resto del sonido (2):** sonido por transición, notificación del sistema, `sonido:` en la config.
+14. **Alias o instalador de `pdd`** en el PATH y mover el repo a un hosting de la empresa.
+
+### 🔵 Futuro
+15. Criterios de aceptación con evidencia (6).
+16. Crear HU/HT/subtareas desde F1, comentario en el work item, GitHub como alternativa (5, pendientes).
+17. Tokens en VS Code/IntelliJ vía OTel y comparativo pipeline vs. manual (1, pendientes).
+18. RAG (M5).

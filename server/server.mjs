@@ -6,7 +6,7 @@ import { IDS } from '../lib/fases.mjs';
 import { activa, aprobar, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
 import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
-import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, reanudar } from '../lib/control.mjs';
+import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permitirEscritura, reanudar, revocarEscritura } from '../lib/control.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 
 const creandoPr = new Set();
@@ -70,6 +70,14 @@ function ordenar(e, accion, datos) {
     case 'reanudar':
       reanudar(e);
       return {};
+    case 'escritura':
+      permitirEscritura(e, 'dashboard', texto);
+      agregarInstruccion(e, 'El usuario habilitó la escritura de documentos (.md, diagramas): ya puedes escribirlos aunque no haya una fase en curso. El código sigue gobernado por las fases.', 'pipeline');
+      return {};
+    case 'solo-lectura':
+      revocarEscritura(e);
+      agregarInstruccion(e, 'El usuario volvió a solo lectura: fuera de las fases que lo permiten no escribas documentos.', 'pipeline');
+      return {};
     case 'detener':
       detenerPorUsuario(e, texto);
       reanudar(e);
@@ -125,7 +133,8 @@ function detalleCorrida(runId) {
   const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
   let consumo = null;
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
-  const control = { pausa: leerControl(e).pausa, instrucciones: instruccionesConEstado(e) };
+  const ctl = leerControl(e);
+  const control = { pausa: ctl.pausa, escritura: ctl.escritura, instrucciones: instruccionesConEstado(e) };
   return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, siguiente: siguiente(e) };
 }
 
@@ -208,7 +217,7 @@ async function manejar(req, res) {
     const d = detalleCorrida(m[1]);
     return d ? responder(res, 200, d) : responder(res, 404, { error: 'corrida no encontrada' });
   }
-  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/(aprobar|rechazar|instruccion|pausar|reanudar|detener)$/);
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/(aprobar|rechazar|instruccion|pausar|reanudar|detener|escritura|solo-lectura)$/);
   if (req.method === 'POST' && m) {
     if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
     const e = buscarCorrida(m[1]);
