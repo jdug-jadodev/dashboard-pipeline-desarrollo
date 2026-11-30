@@ -87,7 +87,7 @@ function ajena(estado, ctx) {
 }
 
 // Traza legible de la fase: el siguiente agente (y el usuario) la leen en vez de depender de lo que resuma el orquestador.
-function textoTraza(estado, faseId, contrato, respuesta) {
+export function textoTraza(estado, faseId, contrato, respuesta) {
   const f = estado.fases[faseId];
   const d = defFase(faseId);
   const ultimo = f.historial.at(-1) ?? {};
