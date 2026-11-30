@@ -13,7 +13,8 @@ import {
   RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, esAfirmativo, faseRetomable, generalDe, guardar,
   iniciarFase, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, retomarFase, rutaTraza, siguiente,
 } from '../lib/estado.mjs';
-import { normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
+import { leerSesion, normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
+import { conversacion, conversacionMarkdown, desdeConversacion } from '../lib/conversacion.mjs';
 
 const EVENTO_VSCODE = {
   preToolUse: 'PreToolUse', postToolUse: 'PostToolUse', subagentStart: 'SubagentStart', subagentStop: 'SubagentStop',
@@ -109,7 +110,19 @@ export function textoTraza(estado, faseId, contrato, respuesta) {
     lista('Pendientes', contrato?.pending),
     `## Respuesta completa del agente\n\n${String(respuesta ?? '').trim() || '(sin respuesta)'}\n`,
     f.historial.length > 1 ? `## Historial\n${f.historial.map((h) => `- intento ${h.intento} · ronda ${h.ronda ?? 1}: ${h.resultado}${h.motivo ? ` (${h.motivo})` : ''} · ${h.fin ?? ''}`).join('\n')}\n` : null,
+    conversacionDeFase(estado, faseId) || null,
   ].filter((x) => x !== null).join('\n');
+}
+
+// Preguntas al usuario y sus respuestas durante la fase; si el registro no se puede leer, la traza sale sin esta sección.
+function conversacionDeFase(estado, faseId) {
+  try {
+    if (!estado.sessionId) return '';
+    const { items } = conversacion(estado, leerSesion(estado.sessionId, desdeConversacion(estado)));
+    return conversacionMarkdown(items.filter((x) => x.fase === faseId && !x.entreFases));
+  } catch {
+    return '';
+  }
 }
 
 function guardarContrato(estado, faseId, contrato, respuesta) {
@@ -337,6 +350,7 @@ function subagentStop(p, ctx) {
   Object.assign(ctx.extra, { corrida: estado.runId, fase: faseId });
   const respuesta = p.response ?? p.last_assistant_message ?? '';
   const { contrato, faltan } = contratoFinal(faseId, respuesta, { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
+  if (Array.isArray(contrato?.data?.preguntas) && contrato.data.preguntas.length) ctx.extra.preguntas = contrato.data.preguntas.slice(0, 30);
   const f = estado.fases[faseId];
   if (faltan.length && f.bloqueos < 2) {
     f.bloqueos += 1;

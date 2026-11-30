@@ -6,6 +6,7 @@ import { IDS } from '../lib/fases.mjs';
 import { activa, aprobar, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
 import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
+import { conversacion, desdeConversacion, mensajesCopilot } from '../lib/conversacion.mjs';
 import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permitirEscritura, reanudar, revocarEscritura } from '../lib/control.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 
@@ -131,11 +132,17 @@ function detalleCorrida(runId) {
     if (r !== null) respuestas[id] = r;
   }
   const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+  let conv = null;
+  try {
+    const desde = desdeConversacion(e);
+    const amplios = e.sessionId ? leerSesion(e.sessionId, desde) : [];
+    conv = conversacion(e, amplios, mensajesCopilot(e.sessionId).filter((m) => !desde || m.t >= desde));
+  } catch { /* registro ilegible: la corrida se muestra sin conversación */ }
   let consumo = null;
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
   const ctl = leerControl(e);
   const control = { pausa: ctl.pausa, escritura: ctl.escritura, instrucciones: instruccionesConEstado(e) };
-  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, siguiente: siguiente(e) };
+  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, conversacion: conv, siguiente: siguiente(e) };
 }
 
 function sesiones() {

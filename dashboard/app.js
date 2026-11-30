@@ -94,13 +94,15 @@ function resultadoFase(id, f, c) {
 const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 2 })} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n ?? 0));
 const cred = (n) => (n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 2 });
 
-function pipeline(e, consumo) {
+function pipeline(e, consumo, conv) {
   let html = '<div class="pipe">';
   for (const [id, nombre] of FASES) {
     const f = e.fases[id];
     const c = e.contratos?.[id];
     const cs = consumo?.fases?.[id];
-    html += `<button class="st ${esc(f?.estado)}${vista.fase === id ? ' sel' : ''}" data-fase="${id}"><b>${id} ${esc(nombre)}</b><span class="ag">${esc(f?.agenteReal || f?.agente || '—')}</span><div class="r">${resultadoFase(id, f, c)}</div>${cs ? `<div class="cs" title="créditos IA · tokens de entrada">🪙 ${cred(cs.creditos)} · ${tok(cs.entrada)}</div>` : ''}</button>`;
+    const cv = conv?.porFase?.[id];
+    const charla = cv ? `<div class="cv${cv.sinResponder ? ' espera' : ''}" title="preguntas al usuario en esta fase">💬 ${cv.preguntas}${cv.sinResponder ? ` · ⏳ ${cv.sinResponder} sin responder` : ''}</div>` : '';
+    html += `<button class="st ${esc(f?.estado)}${vista.fase === id ? ' sel' : ''}" data-fase="${id}"><b>${id} ${esc(nombre)}</b><span class="ag">${esc(f?.agenteReal || f?.agente || '—')}</span><div class="r">${resultadoFase(id, f, c)}</div>${cs ? `<div class="cs" title="créditos IA · tokens de entrada">🪙 ${cred(cs.creditos)} · ${tok(cs.entrada)}</div>` : ''}${charla}</button>`;
     if (id === 'F4' && e.autonomia === 'supervisado') {
       const ap = e.aprobaciones?.plan;
       html += `<div class="ap">✋<br>${ap ? `aprobado<br>${esc(hora(ap.fecha).slice(0, 5))}` : e.estado === 'esperando_aprobacion' ? 'esperando' : 'aprobación'}</div>`;
@@ -119,6 +121,10 @@ function aviso(d) {
     return `<div class="aviso espera">✋ <b>Esperando tu decisión sobre el plan.</b> Revisa las pestañas Plan de implementación y Seguridad.${retenido === 'aprobacion' ? ' <b>El agente está detenido esperándote.</b>' : chat ? ' También puedes responder en el chat de Copilot.' : ''}
       <div class="decision"><textarea id="comentario" rows="2" placeholder="Comentario (obligatorio para rechazar; si apruebas, se le pasa al agente como indicación)">${esc(vista.borrador.comentario ?? '')}</textarea>
       <div><button class="btn ok" data-orden="aprobar">✓ Aprobar plan</button> <button class="btn mal" data-orden="rechazar">✗ Rechazar y rehacer</button></div></div></div>`;
+  }
+  const preg = d.conversacion?.esperando;
+  if (preg && !['detenida', 'cerrada', 'interrumpida'].includes(e.estado)) {
+    return `<div class="aviso espera">❓ <b>${esc(preg.quien)} te está preguntando en el chat de Copilot</b>${preg.fase && preg.fase !== 'pre' ? ` (${esc(preg.fase)})` : ''} desde las ${esc(hora(preg.t).slice(0, 5))}: ${esc(recorte(preg.texto, 180))} <button class="btn sec" data-tab="conv">Ver la pregunta</button><div class="sutil">Responde en el chat; la respuesta queda registrada aquí, en la fase correspondiente.</div></div>`;
   }
   if (e.estado === 'detenida') return `<div class="aviso mal">⛔ <b>Corrida detenida:</b> ${esc(e.motivo)}</div>`;
   if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
@@ -172,8 +178,70 @@ function chipsCorrida(d) {
 
 const TABS = [
   ['plan', 'Plan de implementación'], ['seg', 'Seguridad'], ['qa', 'Pruebas y cobertura'], ['cr', 'Code review'],
-  ['tl', 'Línea de tiempo'], ['arch', 'Archivos tocados'], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
+  ['conv', 'Conversación'], ['tl', 'Línea de tiempo'], ['arch', 'Archivos tocados'], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
 ];
+
+// ---------- conversación ----------
+
+const recorte = (s, n) => { const t = String(s ?? '').replace(/\s+/g, ' ').trim(); return t.length > n ? `${t.slice(0, n)}…` : t; };
+// Markdown mínimo y seguro (se escapa primero): negritas, código en línea y títulos.
+const mdLite = (s) => esc(String(s ?? '').trim())
+  .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')
+  .replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>')
+  .replace(/`([^`\n]+)`/g, '<code>$1</code>');
+const cuerpo = (s, max = 900) => {
+  const t = String(s ?? '').trim();
+  if (t.length <= max) return `<div class="bt">${mdLite(t)}</div>`;
+  return `<div class="bt">${mdLite(t.slice(0, max))}…</div><details><summary>Ver mensaje completo (${t.length.toLocaleString('es-CO')} caracteres)</summary><div class="bt">${mdLite(t)}</div></details>`;
+};
+const espera = (ms) => (ms == null ? '' : ms < 60000 ? `${Math.round(ms / 1000)} s` : ms < 3600000 ? `${Math.round(ms / 60000)} min` : `${(ms / 3600000).toFixed(1)} h`);
+const NOMBRE_FASE = Object.fromEntries(FASES);
+
+function burbuja(x) {
+  const pie = (t, extra = '') => `<div class="bp">${esc(hora(t).slice(0, 5))}${extra}</div>`;
+  if (x.tipo === 'usuario') return `<div class="bb yo"><div class="bq">👤 Tú</div>${cuerpo(x.texto)}${pie(x.t)}</div>`;
+  if (x.tipo === 'agente') return `<div class="bb ag"><div class="bq">🤖 ${esc(x.quien)}${x.ultimo ? ' · último mensaje' : ''}</div>${cuerpo(x.texto)}${pie(x.t)}</div>`;
+  if (x.tipo === 'preguntas-agente') return `<div class="bb ag preg"><div class="bq">❓ ${esc(x.quien)} dejó preguntas en su contrato</div><ul>${x.preguntas.map((q) => `<li>${mdLite(q)}</li>`).join('')}</ul>${pie(x.t)}</div>`;
+  const campos = x.campos?.length ? `<ol class="bc">${x.campos.map((c) => `<li><b>${esc(c.titulo)}</b>${c.descripcion ? `<div class="sutil">${esc(c.descripcion)}</div>` : ''}${c.opciones?.length ? `<div class="op">${c.opciones.map((o) => `<span>${esc(o.titulo)}</span>`).join('')}</div>` : ''}</li>`).join('')}</ol>` : '';
+  let html = `<div class="bb ag preg"><div class="bq">❓ ${esc(x.quien)} preguntó${x.recortada ? ' <span class="sutil">(pregunta registrada parcialmente)</span>' : ''}</div>${cuerpo(x.texto)}${campos}${pie(x.t)}</div>`;
+  const r = x.respuesta;
+  if (r) {
+    const tabla = r.campos.length ? `<table class="dt">${r.campos.map((c) => `<tr><th>${esc(c.titulo)}</th><td>${mdLite(c.valor)}</td></tr>`).join('')}</table>` : '';
+    html += `<div class="bb yo${r.rechazada ? ' no' : ''}"><div class="bq">👤 Tu respuesta</div>${r.texto ? cuerpo(r.texto) : ''}${tabla}${pie(r.t, x.esperaMs != null ? ` · respondida en ${espera(x.esperaMs)}` : '')}</div>`;
+  } else if (x.abandonada) {
+    html += '<div class="bb yo no"><div class="bq">👤 Sin respuesta registrada</div><div class="bt sutil">La sesión siguió sin que llegara la respuesta (formulario cerrado o interrumpido).</div></div>';
+  } else {
+    html += '<div class="bb yo espera"><div class="bq">⏳ Esperando tu respuesta en el chat de Copilot</div></div>';
+  }
+  return html;
+}
+
+function conversacionHtml(items) {
+  let html = '';
+  let grupo = null;
+  for (const x of items) {
+    const clave = `${x.fase}|${x.entreFases ? 1 : 0}`;
+    if (clave !== grupo) {
+      if (grupo !== null) html += '</div>';
+      grupo = clave;
+      const titulo = x.fase === 'pre' ? 'Antes de iniciar la corrida' : !x.fase ? 'Sin fase' : `${x.fase} · ${NOMBRE_FASE[x.fase] ?? ''}${x.entreFases ? ' — después de cerrar la fase (entre fases)' : ''}`;
+      html += `<div class="cv-grupo"><div class="cv-tit${x.entreFases ? ' entre' : ''}">${esc(titulo)}</div>`;
+    }
+    html += burbuja(x);
+  }
+  return grupo === null ? '' : `${html}</div>`;
+}
+
+function paneConv(d) {
+  const c = d.conversacion;
+  if (!c?.items?.length) return nada('Todavía no hay conversación. Aquí aparecen las preguntas que te hacen los agentes (formularios de Copilot), lo que respondes y lo que te dijo el orquestador, cada cosa en su fase.');
+  const total = Object.values(c.porFase).reduce((s, f) => s + f.preguntas, 0);
+  const sin = Object.values(c.porFase).reduce((s, f) => s + f.sinResponder, 0);
+  const usuario = c.items.filter((x) => x.tipo === 'usuario').length;
+  return `<div class="kpis"><div class="kpi"><b>${total}</b><span>preguntas de los agentes</span></div><div class="kpi"><b>${usuario}</b><span>mensajes tuyos en el chat</span></div><div class="kpi"><b>${sin}</b><span>sin responder</span></div></div>
+    <div class="sutil" style="margin-bottom:8px">No se muestran los prompts internos entre el orquestador y los agentes; solo lo que se habló contigo.${d.consumo ? '' : ' Los mensajes del orquestador solo se ven cuando la corrida es de Copilot CLI.'}</div>
+    <div class="chat">${conversacionHtml(c.items)}</div>`;
+}
 
 function paneConsumo(d) {
   const c = d.consumo;
@@ -508,6 +576,8 @@ function paneFase(d, id) {
   }
   const ci = (n) => d.consumo?.fases?.[id]?.intentos.find((i) => i.intento === n);
   if (f.historial?.length) html += `<h5>Intentos</h5><table class="dt"><tr><th>#</th><th>Resultado</th><th>Motivo</th><th>Duración</th><th>Créditos</th><th>Tokens</th></tr>${f.historial.map((h) => `<tr><td>${h.intento}</td><td>${esc(h.resultado)}</td><td>${esc(h.motivo)}</td><td>${esc(duracion(h.inicio, h.fin))}</td><td>${ci(h.intento) ? cred(ci(h.intento).creditos) : '—'}</td><td>${ci(h.intento) ? tok(ci(h.intento).entrada + ci(h.intento).salida) : '—'}</td></tr>`).join('')}</table>`;
+  const charla = (d.conversacion?.items ?? []).filter((x) => x.fase === id);
+  if (charla.length) html += `<details open><summary>Conversación contigo en esta fase (${charla.length})</summary><div class="chat">${conversacionHtml(charla)}</div></details>`;
   if (d.respuestas[id]) html += `<details open><summary>Respuesta del agente</summary><div class="texto">${esc(d.respuestas[id])}</div></details>`;
   const evs = d.eventos.filter((x) => x.fase === id);
   if (evs.length) html += `<details><summary>Eventos de la fase (${evs.length})</summary><ul class="tl">${evs.map(lineaEvento).filter(Boolean).join('')}</ul></details>`;
@@ -517,14 +587,16 @@ function paneFase(d, id) {
 function renderCorrida() {
   const d = vista.detalle;
   const e = d.estado;
-  const panes = { plan: () => panePlan(e), seg: () => paneSeg(e), qa: () => paneQa(e), cr: () => paneCr(e), tl: () => paneTl(d.eventos), arch: () => paneArch(d.eventos), consumo: () => paneConsumo(d), fin: () => paneFin(d) };
+  const panes = { plan: () => panePlan(e), seg: () => paneSeg(e), qa: () => paneQa(e), cr: () => paneCr(e), conv: () => paneConv(d), tl: () => paneTl(d.eventos), arch: () => paneArch(d.eventos), consumo: () => paneConsumo(d), fin: () => paneFin(d) };
+  const sin = Object.values(d.conversacion?.porFase ?? {}).reduce((s, f) => s + f.sinResponder, 0);
+  const etiqueta = (k, t) => (k === 'conv' && d.conversacion?.items?.length ? `${t} (${d.conversacion.items.length})${sin ? ' ⏳' : ''}` : t);
   const contenido = vista.fase ? paneFase(d, vista.fase) : panes[vista.tab]();
   $('#principal').innerHTML = `
     <div class="d-head"><div><h3>${esc(e.requerimiento || `Corrida ${e.runId}`)}</h3><div class="chips">${chipsCorrida(d)}</div></div><span class="sutil mono">${esc(e.runId)}</span></div>
     ${aviso(d)}
     ${panelControl(d)}
-    ${pipeline(e, d.consumo)}
-    <div class="tabs">${TABS.map(([k, t]) => `<button class="tab${!vista.fase && vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(t)}</button>`).join('')}${vista.fase ? `<button class="tab on">Fase ${esc(vista.fase)}</button>` : ''}</div>
+    ${pipeline(e, d.consumo, d.conversacion)}
+    <div class="tabs">${TABS.map(([k, t]) => `<button class="tab${!vista.fase && vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(etiqueta(k, t))}</button>`).join('')}${vista.fase ? `<button class="tab on">Fase ${esc(vista.fase)}</button>` : ''}</div>
     <div class="pane">${contenido}</div>`;
 }
 
@@ -606,11 +678,12 @@ function pitar() {
 function avisarCambio() {
   const d = vista.detalle;
   if (!d?.estado) return;
-  const clave = `${d.estado.runId}:${d.estado.estado}:${agenteRetenido(d) ?? ''}`;
+  const preg = d.conversacion?.esperando?.t ?? '';
+  const clave = `${d.estado.runId}:${d.estado.estado}:${agenteRetenido(d) ?? ''}:${preg}`;
   const previa = vista.avisoClave;
   vista.avisoClave = clave;
   if (!vista.sonido || !previa || previa === clave || !previa.startsWith(`${d.estado.runId}:`)) return;
-  if (['esperando_aprobacion', 'esperando_input', 'detenida', 'cerrada'].includes(d.estado.estado) || agenteRetenido(d)) pitar();
+  if (['esperando_aprobacion', 'esperando_input', 'detenida', 'cerrada'].includes(d.estado.estado) || agenteRetenido(d) || preg) pitar();
 }
 
 let pendiente = null;

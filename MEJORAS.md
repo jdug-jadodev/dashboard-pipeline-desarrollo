@@ -111,7 +111,7 @@ Hoy varias decisiones esperan en la terminal o en el chat y hay que cambiar de v
 - **Modo solo análisis** (`--solo-analisis`): corre F1–F4 y cierra con el reporte (historia explicada, arquitectura, plan, riesgos de seguridad y cobertura estimada) sin pasar a implementación.
 - Limitación a validar: los permisos de herramientas que pide Copilot CLI (aprobar un comando) los muestra la propia terminal y el hook no los ve; habría que evitarlos con permisos previos o avisar que hay algo pendiente en la terminal.
 
-## 7b. La conversación con el orquestador no se ve en el dashboard 🐞 detectado en prueba real
+## 7b. La conversación con el orquestador no se ve en el dashboard ✅ hecho (falta responder desde el dashboard)
 - Caso: en una corrida real se le respondieron cosas al orquestador (preguntas, aclaraciones) y en el dashboard no apareció nada.
 - Causas confirmadas con los eventos de la corrida `20261130-114849-f497` (963-csmovilidad). Los datos **sí llegan** (52 eventos, con preguntas y respuestas), pero el dashboard no los muestra:
   1. **La conversación quedó fuera de F1.** El orquestador delegó F1 una sola vez con `task` (16:49–16:53) y la fase se cerró. Después siguió hablando con el mismo Epicureo durante ~1,5 h retomando el subagente (8 rondas más) sin delegar de nuevo con el marcador. El pipeline lo trató como "entre fases" (`fase=null`), así que nada de eso aparece en la tarjeta de F1, que quedó con 1 intento y un contrato desactualizado.
@@ -176,7 +176,7 @@ Hoy varias decisiones esperan en la terminal o en el chat y hay que cambiar de v
 4. ✅ **Permiso de escritura de documentos controlado por el usuario:** botón «✍ Permitir escribir documentos» / «🔒 Volver a solo lectura» en el dashboard, o `pdd escritura docs|no`. Los agentes pueden escribir .md y diagramas entre fases sin pasar a autónomo; el código sigue gobernado por las fases y ningún agente puede darse el permiso. El orquestador ya no inventa una "pausa" como causa del bloqueo.
 
 ### 🟠 Alto: fricción en el uso diario del equipo
-4. **Conversación en el dashboard (7b):** preguntas de los agentes y respuestas del usuario.
+4. ✅ **Conversación en el dashboard (7b):** pestaña «Conversación» con las preguntas de los agentes (formulario, opciones) y tus respuestas por fase, tus mensajes en el chat y lo que te dijo el orquestador (este último solo en Copilot CLI). Las fases muestran 💬 con el conteo de preguntas y ⏳ si alguna espera respuesta; también hay aviso con sonido. La traza `.md` de cada fase trae la sección «Conversación con el usuario». Pendiente: responder desde el dashboard (ver 7).
 5. **Todo desde el dashboard con alarmas (7)** y **modo solo análisis**.
 6. **Chat de IntelliJ (8):** buena parte del equipo trabaja ahí.
 7. **Prueba real end to end** con Azure real: work item → PR en 963-csmovilidad o iconologia.
