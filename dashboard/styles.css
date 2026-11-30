@@ -2,6 +2,7 @@
 html,body{margin:0;height:100%}
 body{font-family:"Segoe UI",system-ui,sans-serif;background:#0b1220;color:#e2e8f0;font-size:13px}
 code,pre,.mono{font-family:Consolas,"Cascadia Mono",monospace}
+a[href]:not(.d-run):not(.btn){color:#7dd3fc}
 .dash{display:grid;grid-template-columns:260px 1fr;min-height:100vh}
 .d-side{background:#0f172a;border-right:1px solid #1e293b;padding:12px;overflow-y:auto;max-height:100vh;position:sticky;top:0}
 .marca{font-weight:700;font-size:14px;margin:2px 4px 14px;display:flex;align-items:center;gap:8px}
@@ -20,6 +21,14 @@ code,pre,.mono{font-family:Consolas,"Cascadia Mono",monospace}
 .chip{background:#1e293b;border:1px solid #334155;border-radius:14px;padding:2px 9px;font-size:11.5px;color:#cbd5e1}
 .btn{background:#d97706;color:#fff;border:0;border-radius:8px;padding:8px 13px;font-weight:600;font-size:12.5px;cursor:pointer}
 .btn:disabled{opacity:.6;cursor:default}
+.btn.ok{background:#15803d}.btn.mal{background:#b91c1c}.btn.sec{background:#334155}
+.decision{margin-top:9px;display:flex;flex-direction:column;gap:7px}
+.decision textarea,.control input{width:100%;box-sizing:border-box;background:#0b1220;color:#e2e8f0;border:1px solid #475569;border-radius:7px;padding:7px 9px;font:inherit;resize:vertical}
+.control{margin:10px 0 0;padding:9px 11px;border:1px solid #1e293b;border-radius:9px;background:#0d1526}
+.control .fila{display:flex;gap:7px;align-items:center}
+.control .fila input{flex:1}
+.control .instr{margin-top:8px;display:flex;flex-direction:column;gap:4px;font-size:12.5px;color:#cbd5e1}
+.control .instr .tg{margin-right:6px}
 .aviso{border-radius:9px;padding:10px 13px;margin:12px 0 0;border:1px solid}
 .aviso.ok{background:#0f2a1a;border-color:#166534}.aviso.mal{background:#2a0f12;border-color:#991b1b}.aviso.espera{background:#2a1f0b;border-color:#b45309}.aviso.info{background:#111a2e;border-color:#334155}
 .pipe{display:flex;gap:5px;align-items:stretch;margin:16px 0 12px;overflow-x:auto}
@@ -55,6 +64,14 @@ code{background:#1e293b;color:#e2e8f0;padding:1px 5px;border-radius:4px;font-siz
 .dt tr.reint td{background:#1f1a0b}.dt tr.tot td{border-top:2px solid #334155;font-weight:600}
 .cm{border:1px solid #334155;border-radius:9px;padding:9px 12px;margin-bottom:8px;background:#111a2e}
 .cm .loc{font-family:Consolas,monospace;font-size:12px;color:#93c5fd}
+.cm .loc .tg{margin-left:4px}.cm .fix{margin-top:4px;color:#bbf7d0}
+.cr-arch{margin-bottom:12px}.cr-nom{margin-bottom:5px;font-size:13px}
+.prf{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:6px 0}
+.prf label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:#94a3b8}.prf .ancho{grid-column:1/-1}
+.prf input{background:#0b1220;color:#e2e8f0;border:1px solid #475569;border-radius:7px;padding:7px 9px;font:inherit}
+.pr-arch{display:flex;flex-direction:column;gap:3px;max-height:260px;overflow:auto;font-size:12.5px}
+.pr-arch label{display:flex;gap:6px;align-items:center;cursor:pointer}
+.aviso .btn{padding:3px 9px;font-size:12px}
 .flujo{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:8px 0 14px}
 .flujo span{background:#111a2e;border:1px solid #334155;border-radius:7px;padding:4px 9px}
 .flujo i{color:#64748b;font-style:normal}

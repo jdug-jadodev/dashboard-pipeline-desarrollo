@@ -11,7 +11,10 @@ import { FASES } from '../lib/fases.mjs';
 import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, registrarVerificacion, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
-import { arrancarServidor, enviar, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
+import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
+import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, parsearRemoto, probar } from '../lib/azure.mjs';
+import { remoto } from '../lib/git.mjs';
+import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
 const EVENTOS_HERRAMIENTA = new Set(['preToolUse', 'postToolUse', 'postToolUseFailure']);
@@ -93,9 +96,28 @@ async function iniciar(o) {
     registrarCorrida({ runId: previa.runId, proyecto, estado: previa.estado, actualizada: previa.actualizada });
   }
   const sessionId = process.env.COPILOT_AGENT_SESSION_ID || o.sesion || null;
-  const requerimiento = (typeof o.titulo === 'string' && o.titulo) || (sessionId ? ultimoPrompt(sessionId) : '') || '';
+  let item = null;
+  if (o.item !== undefined) {
+    try {
+      const org = orgDe(o, proyecto);
+      const w = await leerItem(org, o.item);
+      item = { id: w.id, tipo: w.tipo, titulo: w.titulo, estado: w.estado, url: w.url, org, criterios: w.criterios, markdown: markdownItem(w).slice(0, 12000) };
+    } catch (err) {
+      console.log(`No pude leer el work item ${o.item} de Azure DevOps: ${err.message}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const titulo = typeof o.titulo === 'string' ? o.titulo : '';
+  const requerimiento = item
+    ? `${item.tipo} ${item.id} · ${item.titulo}${titulo && !titulo.includes(String(item.id)) ? ` — ${titulo}` : ''}`
+    : titulo || (sessionId ? ultimoPrompt(sessionId) : '') || '';
   const runId = nuevoId();
   const estado = crearCorrida({ proyecto, runId, sessionId, requerimiento, rama: rama(proyecto), config: cfg });
+  if (item) {
+    estado.item = item;
+    escribirJson(path.join(dirCorrida(proyecto, runId), 'item.json'), item);
+  }
   guardar(estado);
   excluirDeGit(proyecto);
   registrarCorrida({ runId, proyecto, sessionId, requerimiento: requerimiento.slice(0, 200), estado: estado.estado, creada: estado.creada, actualizada: estado.actualizada });
@@ -109,6 +131,7 @@ async function iniciar(o) {
     'Fases y agentes:',
     tablaFases(cfg),
     ...(cfg.avisos.length ? ['', 'Avisos:', ...cfg.avisos.map((a) => `- ${a}`)] : []),
+    ...(item ? ['', `Work item leído de Azure DevOps (el pipeline se lo pasa a cada fase; no hace falta que lo copies):`, '', item.markdown] : []),
     '',
     `Marcador: cada delegación debe empezar con ${marcador(runId, 'FX')} (FX = fase) y usar mode "sync".`,
     siguiente(estado),
@@ -312,20 +335,160 @@ async function servidorCmd() {
   await import(pathToFileURL(path.join(RAIZ, 'server', 'server.mjs')).href);
 }
 
+// ---- Azure DevOps ----
+
+function orgDe(o, proyecto) {
+  if (typeof o.org === 'string' && o.org) return o.org;
+  const r = parsearRemoto(remoto(proyecto));
+  if (!r) throw new Error('no sé qué organización de Azure DevOps usar: el remoto origin de este repositorio no es de Azure DevOps. Agrega --org <organización>.');
+  return r.org;
+}
+
+// Lee el PAT sin mostrarlo en pantalla. También acepta el PAT por stdin (pdd azure conectar < archivo).
+function leerOculto(pregunta) {
+  return new Promise((ok, mal) => {
+    const entrada = process.stdin;
+    if (!entrada.isTTY) {
+      let t = '';
+      entrada.setEncoding('utf8');
+      entrada.on('data', (c) => { t += c; });
+      entrada.on('end', () => ok(t.trim()));
+      entrada.on('error', mal);
+      return;
+    }
+    process.stdout.write(pregunta);
+    let t = '';
+    entrada.setRawMode(true);
+    entrada.resume();
+    entrada.setEncoding('utf8');
+    const fin = (valor, error) => {
+      entrada.setRawMode(false);
+      entrada.pause();
+      entrada.removeListener('data', alTeclear);
+      process.stdout.write('\n');
+      if (error) mal(error); else ok(valor.trim());
+    };
+    function alTeclear(c) {
+      for (const ch of c) {
+        if (ch === '\r' || ch === '\n') return fin(t);
+        if (ch === '\u0003') return fin('', new Error('cancelado'));
+        if (ch === '\u0008' || ch === '\u007f') { if (t) { t = t.slice(0, -1); process.stdout.write('\b \b'); } continue; }
+        t += ch;
+        process.stdout.write('*');
+      }
+      return undefined;
+    }
+    entrada.on('data', alTeclear);
+  });
+}
+
+async function azureCmd(o) {
+  const sub = o._[1] ?? 'estado';
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  let org;
+  try {
+    org = orgDe(o, proyecto);
+  } catch (err) {
+    console.log(err.message);
+    process.exitCode = 1;
+    return;
+  }
+  if (sub === 'conectar') {
+    console.log(`Organización: ${org}\nCrea un PAT en https://dev.azure.com/${org}/_usersSettings/tokens con los permisos:\n  · Work Items: Read\n  · Code: Read & Write\nSe guarda cifrado con DPAPI (solo tu usuario de Windows en este equipo puede leerlo) en ~/.pipeline-de-desarrollo/azure.json.`);
+    const pat = await leerOculto('PAT: ');
+    if (!pat) { console.log('No escribiste ningún PAT.'); process.exitCode = 1; return; }
+    try {
+      const { usuario } = await probar(org, pat);
+      guardarPat(org, pat, usuario);
+      console.log(`✓ Conectado a ${org}${usuario ? ` como ${usuario}` : ''}.`);
+    } catch (err) {
+      console.log(`✗ ${err.message}`);
+      process.exitCode = 1;
+    }
+    return;
+  }
+  if (sub === 'olvidar') {
+    olvidarPat(org);
+    console.log(`PAT de ${org} eliminado.`);
+    return;
+  }
+  const c = conexion(org);
+  if (!c && !process.env.PDD_AZURE_PAT) {
+    console.log(`Sin conexión a ${org}. Ejecuta: pdd azure conectar`);
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    const { usuario } = await probar(org);
+    console.log(`✓ ${org}: conectado${usuario ? ` como ${usuario}` : ''}${c?.fecha ? ` (PAT guardado el ${c.fecha.slice(0, 10)})` : ''}.`);
+  } catch (err) {
+    console.log(`✗ ${org}: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
+async function itemCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const id = o._[1];
+  if (!id) { console.log('Uso: pdd item <número> [--json] [--org <organización>]'); process.exitCode = 1; return; }
+  try {
+    const w = await leerItem(orgDe(o, proyecto), id);
+    console.log(o.json ? JSON.stringify(w, null, 2) : markdownItem(w));
+  } catch (err) {
+    console.log(`No pude leer el work item ${id}: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
+async function prCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+  const p = await prepararPr(e, eventos);
+  if (p.pr?.url) { console.log(`La corrida ya tiene PR #${p.pr.id}: ${p.pr.url}`); return; }
+  if (p.bloqueo || p.error) { console.log(`No se puede crear el PR: ${p.bloqueo ?? p.error}`); process.exitCode = 1; return; }
+  if (typeof o.destino !== 'string') {
+    console.log([
+      `Falta --destino. Ramas de ${p.azure.repo}${p.porDefecto ? ` (por defecto: ${p.porDefecto})` : ''}: ${p.ramas.slice(0, 40).join(', ')}${p.ramas.length > 40 ? ', …' : ''}`,
+      `Rama origen propuesta: ${p.origen} (actual: ${p.ramaActual})`,
+      'Archivos con cambios:',
+      ...p.archivos.map((a) => `  ${a.delRun ? '[x]' : '[ ]'} ${a.estado.padEnd(10)} ${a.ruta}`),
+      '',
+      'Uso: pdd pr --destino <rama> [--origen <rama>] [--titulo "..."] [--todos]  ([x] = los que tocó la corrida; --todos incluye también los [ ])',
+    ].join('\n'));
+    process.exitCode = 2;
+    return;
+  }
+  const archivos = p.archivos.filter((a) => o.todos || a.delRun).map((a) => a.ruta);
+  try {
+    await servidorArriba();
+    const pr = await crearPrCorrida(e, { destino: o.destino, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos });
+    const ev = { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'F9', pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
+    await (e.sessionId ? publicar(ev) : enviar(ev));
+    console.log(`✓ PR #${pr.id} ${pr.existente ? 'ya existía' : 'creado'}: ${pr.origen} → ${pr.destino}\n${pr.url}`);
+  } catch (err) {
+    console.log(`✗ No se pudo crear el PR: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
 const AYUDA = `pdd <comando>
-  iniciar [--titulo "..."] [--guardar-config] [--preferir claude|github]   crea una corrida
+  iniciar [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida (--item lee el work item de Azure DevOps)
   estado [--json]          fases y resultado de la corrida actual
   aprobar                  aprueba el plan manualmente (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
   consumo [--json]         tokens y créditos por fase, agente e intento (sesiones de Copilot CLI)
+  pr [--destino <rama>] [--origen <rama>] [--titulo "..."] [--todos]   commit, push y pull request en Azure DevOps
   cerrar [--motivo "..."]  cierra la corrida actual
   abrir                    abre el dashboard
   detectar                 lista agentes y la configuración resuelta
+  azure conectar|estado|olvidar [--org <org>]   PAT de Azure DevOps (se guarda cifrado con DPAPI)
+  item <n> [--json]        muestra un work item (HU, HT, bug, tarea…) de Azure DevOps
   servidor                 levanta el servidor en primer plano
   instalar [--completo]    hooks y agente en ~/.copilot (--completo registra también lecturas; más lento)
   desinstalar              quita hooks y agente de ~/.copilot`;
 
-const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, verificar: verificarCmd, consumo: consumoCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

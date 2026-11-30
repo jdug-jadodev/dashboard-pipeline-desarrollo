@@ -3,9 +3,13 @@ import http from 'node:http';
 import path from 'node:path';
 import { PUERTO, RAIZ, archivoCorridas, archivoEstado, dirCorrida, dirDatos, dirEventos, leerJson } from '../lib/rutas.mjs';
 import { IDS } from '../lib/fases.mjs';
-import { aprobar, guardar, siguiente } from '../lib/estado.mjs';
-import { leerSesion } from '../lib/eventos.mjs';
+import { activa, aprobar, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
+import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
+import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, reanudar } from '../lib/control.mjs';
+import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+
+const creandoPr = new Set();
 
 const DIR_DASHBOARD = path.join(RAIZ, 'dashboard');
 const INACTIVIDAD = Number(process.env.PDD_INACTIVIDAD_MIN || 480) * 60000;
@@ -29,6 +33,52 @@ function cuerpo(req, max = 5 * 1024 * 1024) {
     req.on('end', () => ok(Buffer.concat(partes)));
     req.on('error', mal);
   });
+}
+
+function json(texto) {
+  try {
+    return JSON.parse(texto || '{}');
+  } catch {
+    return null;
+  }
+}
+
+// Órdenes del usuario desde el dashboard. El hook las aplica en el siguiente paso del agente.
+function ordenar(e, accion, datos) {
+  const texto = typeof datos.texto === 'string' ? datos.texto.trim() : '';
+  if (!activa(e)) return { error: `la corrida está ${e.estado}` };
+  if (e.estado === 'detenida') return { error: `la corrida está detenida: ${e.motivo}` };
+  switch (accion) {
+    case 'aprobar':
+    case 'rechazar':
+      if (e.estado !== 'esperando_aprobacion') return { error: `la corrida no está esperando aprobación (está ${e.estado})` };
+      if (accion === 'aprobar') {
+        if (texto) agregarInstruccion(e, texto);
+        aprobar(e, 'dashboard', texto || 'aprobado desde el dashboard');
+      } else {
+        if (!texto) return { error: 'escribe por qué rechazas el plan: el agente lo usa para rehacerlo' };
+        rechazarPlan(e, 'dashboard', texto);
+      }
+      guardar(e);
+      registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, actualizada: e.actualizada });
+      return {};
+    case 'instruccion':
+      return { instruccion: agregarInstruccion(e, texto) };
+    case 'pausar':
+      pausar(e, texto);
+      return {};
+    case 'reanudar':
+      reanudar(e);
+      return {};
+    case 'detener':
+      detenerPorUsuario(e, texto);
+      reanudar(e);
+      guardar(e);
+      registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, actualizada: e.actualizada });
+      return {};
+    default:
+      return { error: 'acción desconocida' };
+  }
 }
 
 function emitir(tipo, datos) {
@@ -75,7 +125,8 @@ function detalleCorrida(runId) {
   const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
   let consumo = null;
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
-  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, siguiente: siguiente(e) };
+  const control = { pausa: leerControl(e).pausa, instrucciones: instruccionesConEstado(e) };
+  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, siguiente: siguiente(e) };
 }
 
 function sesiones() {
@@ -157,16 +208,44 @@ async function manejar(req, res) {
     const d = detalleCorrida(m[1]);
     return d ? responder(res, 200, d) : responder(res, 404, { error: 'corrida no encontrada' });
   }
-  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/aprobar$/);
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/(aprobar|rechazar|instruccion|pausar|reanudar|detener)$/);
   if (req.method === 'POST' && m) {
     if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
     const e = buscarCorrida(m[1]);
     if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
-    if (e.estado !== 'esperando_aprobacion') return responder(res, 409, { error: `la corrida está ${e.estado}` });
-    aprobar(e, 'dashboard', 'aprobado desde el dashboard');
-    guardar(e);
-    emitir('evento', { evento: 'planAprobado', t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId });
-    return responder(res, 200, { ok: true, siguiente: siguiente(e) });
+    const datos = json((await cuerpo(req, 64 * 1024)).toString('utf8')) ?? {};
+    const r = ordenar(e, m[2], datos);
+    if (r.error) return responder(res, 409, r);
+    const ev = { evento: 'control', accion: m[2], t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: e.faseActiva, texto: datos.texto ?? null };
+    if (e.sessionId) registrar(ev);
+    emitir('evento', ev);
+    return responder(res, 200, { ok: true, ...r, siguiente: siguiente(leerJson(archivoEstado(e.proyecto, e.runId)) ?? e) });
+  }
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/pr$/);
+  if (m && (req.method === 'GET' || req.method === 'POST')) {
+    const e = buscarCorrida(m[1]);
+    if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
+    const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+    if (req.method === 'GET') return responder(res, 200, { ...(await prepararPr(e, eventos)), enCurso: creandoPr.has(e.runId) });
+    if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
+    if (creandoPr.has(e.runId)) return responder(res, 409, { error: 'ya se está creando el PR de esta corrida' });
+    const datos = json((await cuerpo(req, 256 * 1024)).toString('utf8')) ?? {};
+    creandoPr.add(e.runId);
+    const base = { t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'F9' };
+    try {
+      const pr = await crearPrCorrida(e, datos);
+      const ev = { ...base, evento: 'prCreado', t: new Date().toISOString(), pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
+      if (e.sessionId) registrar(ev);
+      emitir('evento', ev);
+      return responder(res, 200, pr);
+    } catch (err) {
+      const ev = { ...base, evento: 'prFallido', t: new Date().toISOString(), motivo: String(err.message ?? err) };
+      if (e.sessionId) registrar(ev);
+      emitir('evento', ev);
+      return responder(res, 409, { error: ev.motivo });
+    } finally {
+      creandoPr.delete(e.runId);
+    }
   }
   if (req.method === 'GET') return estatico(res, ruta);
   return responder(res, 404, { error: 'no existe' });

@@ -6,6 +6,7 @@ import { fase as defFase } from '../lib/fases.mjs';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
 import { instrucciones } from '../lib/instrucciones.mjs';
 import { prepararCarpetas } from '../lib/verificar.mjs';
+import { diff } from '../lib/git.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
@@ -148,6 +149,7 @@ async function retener(p, ctx) {
   const pausa = () => leerControl(estado).pausa;
   if (!pausa() && !esperaPlan(estado, faseId)) return null;
   const motivoEspera = pausa() ? 'pausa' : 'aprobacion';
+  const rechazosAntes = estado.aprobaciones?.rechazos?.length ?? 0;
   const t0 = Date.now();
   const limite = limiteEspera(p);
   try {
@@ -167,9 +169,9 @@ async function retener(p, ctx) {
     estado.aprobarEn = 'chat';
     guardar(estado);
     motivo = `el usuario no decidió el plan en el dashboard${limite >= 60000 ? ` en ${minutos} min` : ''}. ${siguiente(estado)}`;
-  } else {
-    const rechazo = (estado.aprobaciones?.rechazos ?? []).at(-1);
-    if (rechazo && Date.parse(rechazo.fecha) >= t0 - 2000) motivo = `el usuario rechazó el plan desde el dashboard: «${rechazo.texto}». ${siguiente(estado)}`;
+  } else if ((estado.aprobaciones?.rechazos?.length ?? 0) > rechazosAntes) {
+    const rechazo = estado.aprobaciones.rechazos.at(-1);
+    motivo = `el usuario rechazó el plan desde el dashboard: «${rechazo.texto}». ${siguiente(estado)}`;
   }
   if (!motivo) return null;
   ctx.extra.decision = 'deny';
@@ -235,6 +237,13 @@ function preToolUse(p, ctx) {
         const creadas = prepararCarpetas(estado);
         if (creadas.length) ctx.extra.carpetas = creadas;
       } catch { /* el agente reportará la carpeta faltante */ }
+    }
+    if (faseId === 'F8') {
+      try {
+        const d = diff(ctx.proyecto);
+        fs.writeFileSync(path.join(dirCorrida(ctx.proyecto, runId), 'F8.diff'), d.texto || '(sin cambios respecto a HEAD)\n');
+        estado.fases.F8.diff = { archivos: d.archivos.length, bytes: d.texto.length };
+      } catch { /* sin git: el revisor lee los archivos del plan */ }
     }
     guardar(estado);
     registrarCorrida({ runId, proyecto: ctx.proyecto, estado: estado.estado, sessionId: estado.sessionId, actualizada: estado.actualizada });
@@ -357,7 +366,8 @@ function userPromptSubmitted(p, ctx) {
   if (!gobierna(estado, ctx)) return {};
   ctx.extra.corrida = estado.runId;
   // El prompt de un subagente lo escribe el orquestador, no la persona.
-  if (!ctx.padre && estado.estado === 'esperando_aprobacion' && esAfirmativo(p.prompt)) {
+  const explicito = estado?.aprobarEn === 'chat' || /aprob/i.test(String(p.prompt ?? ''));
+  if (!ctx.padre && estado.estado === 'esperando_aprobacion' && explicito && esAfirmativo(p.prompt)) {
     aprobar(estado, 'chat', p.prompt);
     guardar(estado);
     ctx.extra.decision = 'plan-aprobado';
@@ -383,7 +393,7 @@ export async function procesar(evento, p) {
   const sesion = p.sessionId ?? p.session_id ?? null;
   const padre = p.parentAgentId ?? p.parent_agent_id ?? null;
   const ctx = { proyecto, sesion, padre, estado: cargarActual(proyecto), extra: { proyecto } };
-  let salida = {};
+  let salida = null;
   try {
     if (evento === 'preToolUse') salida = await retener(p, ctx);
     if (!salida) salida = MANEJADORES[evento]?.(p, ctx) ?? {};
@@ -405,7 +415,7 @@ export async function procesar(evento, p) {
   try {
     await publicar(normalizar(evento, p, ctx.extra));
   } catch { /* el monitoreo nunca bloquea */ }
-  return salida;
+  return salida ?? {};
 }
 
 async function main() {

@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { proyectoTemporal, bloque } from './util.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG = 'autonomia: supervisado\ncobertura-minima: 80\nrefinar: epicureo\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\n';
+const CONFIG = 'autonomia: supervisado\naprobar-en: chat\ncobertura-minima: 80\nrefinar: epicureo\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\n';
 
 function entorno(p, extra = {}) {
   return { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1', ...p.env, ...extra };

@@ -8,7 +8,7 @@ const ESTADOS = {
 };
 const FASE_ESTADO = { ok: '✓', fallo: '✗', en_curso: 'en curso', pendiente: 'pendiente', omitida: 'omitida', requiere_input: '⚠ requiere input', por_verificar: '⏳ verificando' };
 
-const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '' };
+const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', avisoClave: null };
 const $ = (s) => document.querySelector(s);
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -86,7 +86,7 @@ function resultadoFase(id, f, c) {
   if (id === 'F5' && d.archivos) extra = `${d.archivos.length} archivos${d.verificadoPor ? ' · compila ✔' : ''}`;
   if (id === 'F6' && d.pruebas) extra = `${d.pruebas.total - d.pruebas.fallidas}/${d.pruebas.total} · ${d.cobertura != null ? `${d.cobertura}%` : 'sin cobertura'}`;
   if (id === 'F7') extra = `${c?.veredicto ?? ''} · ${(d.hallazgos ?? []).length} hallazgos`;
-  if (id === 'F8' && d.comentarios) extra = `${d.comentarios.filter((x) => x.tipo === 'corregir').length} por corregir`;
+  if (id === 'F8' && (d.hallazgos || d.comentarios)) extra = `${(d.hallazgos ?? d.comentarios).filter((x) => x.tipo === 'corregir').length} por corregir`;
   const motivo = f.estado !== 'ok' && f.motivo ? f.motivo : extra;
   return `${pre} ${esc(motivo || FASE_ESTADO[f.estado])}${reint}`;
 }
@@ -113,13 +113,45 @@ function pipeline(e, consumo) {
 
 function aviso(d) {
   const e = d.estado;
+  const retenido = agenteRetenido(d);
   if (e.estado === 'esperando_aprobacion') {
-    return `<div class="aviso espera">✋ <b>Esperando tu aprobación del plan.</b> Revisa las pestañas Plan y Seguridad. Puedes aprobar en el chat de Copilot o aquí. <button class="btn" id="aprobar" style="margin-left:10px">Aprobar plan</button></div>`;
+    const chat = e.aprobarEn === 'chat';
+    return `<div class="aviso espera">✋ <b>Esperando tu decisión sobre el plan.</b> Revisa las pestañas Plan de implementación y Seguridad.${retenido === 'aprobacion' ? ' <b>El agente está detenido esperándote.</b>' : chat ? ' También puedes responder en el chat de Copilot.' : ''}
+      <div class="decision"><textarea id="comentario" rows="2" placeholder="Comentario (obligatorio para rechazar; si apruebas, se le pasa al agente como indicación)">${esc(vista.borrador.comentario ?? '')}</textarea>
+      <div><button class="btn ok" data-orden="aprobar">✓ Aprobar plan</button> <button class="btn mal" data-orden="rechazar">✗ Rechazar y rehacer</button></div></div></div>`;
   }
   if (e.estado === 'detenida') return `<div class="aviso mal">⛔ <b>Corrida detenida:</b> ${esc(e.motivo)}</div>`;
   if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
-  if (e.estado === 'cerrada') return '<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.</div>';
+  const pr = e.pr?.url ? ` <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">PR #${esc(e.pr.id)}</a> → ${esc(e.pr.destino)}.` : ' Crea el pull request desde <button class="btn sec" data-tab="cr">Code review</button>';
+  if (e.estado === 'cerrada') return `<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.${pr}</div>`;
+  if (e.estado === 'lista_para_cierre') return `<div class="aviso ok">✅ Todas las fases pasaron.${pr}</div>`;
+  if (d.control?.pausa) return `<div class="aviso espera">⏸ <b>Corrida en pausa.</b> ${retenido === 'pausa' ? 'El agente está detenido en su siguiente paso hasta que reanudes.' : 'El agente se detendrá en su siguiente paso.'}</div>`;
   return `<div class="aviso info">➜ ${esc(d.siguiente)}</div>`;
+}
+
+// El hook publica "retenido" al empezar a esperar; cualquier evento posterior de la corrida indica que ya lo soltó.
+function agenteRetenido(d) {
+  const ultimo = [...d.eventos].reverse().find((x) => x.evento !== 'control');
+  return ultimo?.evento === 'retenido' ? ultimo.motivo : null;
+}
+
+function panelControl(d) {
+  const e = d.estado;
+  if (['cerrada', 'interrumpida'].includes(e.estado)) return '';
+  const lista = d.control?.instrucciones ?? [];
+  const activa = e.estado !== 'detenida';
+  let html = '<div class="control">';
+  if (activa) {
+    html += `<div class="fila"><input id="instruccion" placeholder="Instrucción para el agente que esté trabajando (p. ej. «no toques el handler», «usa el validador existente»)…" value="${esc(vista.borrador.instruccion ?? '')}">
+      <button class="btn" data-orden="instruccion">Enviar</button>
+      ${d.control?.pausa ? '<button class="btn sec" data-orden="reanudar">▶ Reanudar</button>' : '<button class="btn sec" data-orden="pausar">⏸ Pausar</button>'}
+      <button class="btn mal" data-orden="detener">⏹ Detener</button>
+      <button class="btn sec" id="sonido" title="Avisos con sonido">${vista.sonido ? '🔔' : '🔕'}</button></div>`;
+  }
+  if (lista.length) {
+    html += `<div class="instr">${lista.slice(-6).reverse().map((i) => `<div><span class="tg ${i.entregada ? 't-ok' : 't-me'}">${i.entregada ? `entregada a ${esc(i.entregada.agente)}${i.entregada.fase ? ` (${esc(i.entregada.fase)})` : ''} · ${esc(hora(i.entregada.fecha).slice(0, 5))}` : 'en cola: llega en el siguiente paso del agente'}</span> ${esc(i.texto)}</div>`).join('')}</div>`;
+  }
+  return `${html}</div>`;
 }
 
 function chipsCorrida(d) {
@@ -130,6 +162,7 @@ function chipsCorrida(d) {
   const bloqueos = ev.filter((x) => x.decision === 'deny').length;
   const [txt] = ESTADOS[e.estado] ?? [e.estado];
   return [
+    e.item?.id && `${e.item.tipo} ${e.item.id}`,
     e.rama && `rama ${e.rama}`, base(e.proyecto), e.autonomia, `⚑ ${txt}`, `⏱ ${duracion(e.creada, e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null))}`,
     `🔧 ${herramientas} herramientas`, `📄 ${archivos.size} archivos`, bloqueos && `⛔ ${bloqueos} bloqueos del pipeline`, `cobertura mínima ${e.coberturaMinima}%`,
     d.consumo && `🪙 ${cred(d.consumo.total.creditos)} créditos · ${tok(d.consumo.total.entrada + d.consumo.total.salida)} tokens`,
@@ -252,17 +285,124 @@ function paneQa(e) {
   return html;
 }
 
+const hallazgosCr = (f8) => f8?.data?.hallazgos ?? f8?.data?.comentarios ?? [];
+const sevCr = (s) => (/bloq|blocker|cr[ií]t|alt|high/i.test(s ?? '') ? 't-hi' : /mayor|major|med/i.test(s ?? '') ? 't-me' : 't-lo');
+
+function hallazgoCr(h) {
+  const tags = [h.severidad && tg(h.severidad, sevCr(h.severidad)), h.categoria && tg(h.categoria, 't-mod'), h.regla && `<code>${esc(h.regla)}</code>`].filter(Boolean).join(' ');
+  return `<div class="cm"><div class="loc">${h.linea ? `línea ${esc(h.linea)}` : 'sin línea'} ${tags}</div>
+    <div><b>Por qué:</b> ${esc(h.porque ?? h.texto ?? '')}</div>${h.comoCorregir ? `<div class="fix"><b>Cómo corregir:</b> ${esc(h.comoCorregir)}</div>` : ''}</div>`;
+}
+
+function porArchivo(lista) {
+  const g = new Map();
+  for (const h of lista) {
+    const k = h.archivo || '(sin archivo)';
+    if (!g.has(k)) g.set(k, []);
+    g.get(k).push(h);
+  }
+  return [...g].map(([archivo, hs]) => `<div class="cr-arch"><div class="cr-nom"><code>${esc(archivo)}</code> <span class="sutil">${hs.length}</span></div>${hs.sort((a, b) => (a.linea ?? 0) - (b.linea ?? 0)).map(hallazgoCr).join('')}</div>`).join('');
+}
+
 function paneCr(e) {
   const f8 = e.contratos?.F8;
-  if (!f8) return nada(e.fases.F8?.estado === 'omitida' ? `Omitida: ${e.fases.F8.motivo}` : 'El code review (F8) todavía no se ejecuta.');
-  const grupos = { corregir: [], sugerencia: [], 'falso-positivo': [] };
-  for (const c of f8.data?.comentarios ?? []) (grupos[c.tipo] ??= []).push(c);
-  let html = `<div style="margin-bottom:8px">${esc(f8.summary)}</div>`;
-  for (const [tipo, lista] of Object.entries(grupos)) {
-    html += `<h5>${tipo === 'corregir' ? '🔴 Corregir' : tipo === 'sugerencia' ? '🟡 Sugerencias' : '⚪ Falsos positivos'} (${lista.length})</h5>`;
-    html += lista.map((c) => `<div class="cm"><div class="loc">${esc(c.archivo)}${c.linea ? `:${esc(c.linea)}` : ''}</div>${esc(c.texto)}</div>`).join('') || nada('—');
+  const f = e.fases.F8;
+  let html = '';
+  if (!f8) {
+    html += nada(f?.estado === 'omitida' || f?.omitida ? `Code review omitido: ${f.motivo}` : f?.estado === 'en_curso' ? 'El revisor está revisando los cambios…' : 'El code review (F8) todavía no se ejecuta.');
+  } else {
+    const lista = hallazgosCr(f8);
+    const corregir = lista.filter((x) => x.tipo === 'corregir');
+    const sug = lista.filter((x) => x.tipo === 'sugerencia');
+    const fp = lista.filter((x) => x.tipo === 'falso-positivo');
+    const paso = f.estado === 'ok';
+    html += paso
+      ? `<div class="aviso ok">✅ <b>Pasó el code review.</b> ${esc(f8.summary)}</div>`
+      : f.estado === 'en_curso'
+        ? `<div class="aviso info">🔄 Reintento ${f.intentos}: el revisor está revisando las correcciones. Resultado anterior abajo.</div>`
+        : `<div class="aviso mal">⛔ <b>No pasó el code review: ${corregir.length} hallazgo(s) para corregir.</b> ${esc(f8.summary)}${e.fases.F5?.estado === 'en_curso' ? ' F5 los está corrigiendo.' : ''}</div>`;
+    html += `<div class="kpis"><div class="kpi"><b>${corregir.length}</b><span>para corregir (bloquean)</span></div><div class="kpi"><b>${sug.length}</b><span>sugerencias</span></div><div class="kpi"><b>${fp.length}</b><span>falsos positivos</span></div>${f.diff ? `<div class="kpi"><b>${f.diff.archivos}</b><span>archivos revisados</span></div>` : ''}</div>`;
+    if (corregir.length) html += `<h5>🔴 Para corregir</h5>${porArchivo(corregir)}`;
+    if (sug.length) html += `<details${corregir.length ? '' : ' open'}><summary>🟡 Sugerencias (${sug.length})</summary>${porArchivo(sug)}</details>`;
+    if (fp.length) html += `<details><summary>⚪ Falsos positivos (${fp.length})</summary>${porArchivo(fp)}</details>`;
+    if (f8.data?.criterios?.length) html += `<div class="sutil" style="margin-top:8px">Criterios usados: ${esc(f8.data.criterios.join(' · '))}</div>`;
   }
+  return html + formularioPr(e);
+}
+
+// ---------- pull request ----------
+
+function cargarPr(e) {
+  const runId = e.runId;
+  const clave = `${runId}:${e.estado}:${e.fases.F8?.estado}`;
+  if (vista.pr?.clave === clave) return;
+  vista.pr = { runId, clave, cargando: true };
+  api(`/api/corridas/${encodeURIComponent(runId)}/pr`)
+    .then((datos) => {
+      vista.pr = { runId, clave, datos };
+      const b = vista.borrador;
+      if (b.prRun !== runId) {
+        Object.assign(b, { prRun: runId, prDestino: datos.porDefecto ?? '', prOrigen: datos.origen ?? '', prTitulo: datos.titulo ?? '' });
+        b.prArchivos = datos.archivos.filter((a) => a.delRun).map((a) => a.ruta);
+      } else if (!b.prDestino && datos.porDefecto) b.prDestino = datos.porDefecto;
+    })
+    .catch((err) => { vista.pr = { runId, clave, error: err.message }; })
+    .finally(() => renderConservando());
+}
+
+function formularioPr(e) {
+  const listo = ['lista_para_cierre', 'cerrada'].includes(e.estado) || e.pr;
+  if (!listo) return '';
+  if (e.pr?.url) {
+    return `<h5>Pull request</h5><div class="aviso ok">🔀 <b>PR #${esc(e.pr.id)} ${e.pr.existente ? 'ya existía' : 'creado'}</b>: <code>${esc(e.pr.origen)}</code> → <code>${esc(e.pr.destino)}</code>${e.pr.commit ? ` · commit ${esc(e.pr.commit)}` : ''} · <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">abrir en Azure DevOps</a></div>`;
+  }
+  cargarPr(e);
+  const p = vista.pr;
+  let html = '<h5>Pull request</h5>';
+  if (!p?.datos) return html + (p?.error ? `<div class="aviso mal">${esc(p.error)}</div>` : nada('Cargando ramas de Azure DevOps…'));
+  const d = p.datos;
+  if (d.bloqueo) return `${html}<div class="aviso espera">🔒 El PR se habilita cuando la corrida pasa todas las fases: ${esc(d.bloqueo)}.</div>`;
+  if (d.error) return `${html}<div class="aviso mal">${esc(d.error)}</div><div class="sutil">Corrígelo y vuelve a abrir esta pestaña (<button class="btn sec" data-pr="recargar">↻ reintentar</button>).</div>`;
+  const b = vista.borrador;
+  const omitida = e.fases.F8?.omitida || e.fases.F8?.estado === 'omitida';
+  html += omitida ? '<div class="aviso espera">⚠ El code review (F8) se omitió en esta corrida: el PR sale sin revisión automática.</div>' : '';
+  html += `<div class="prf">
+    <label>Rama destino<input id="pr-destino" data-borrador="prDestino" list="pr-ramas" value="${esc(b.prDestino ?? '')}" placeholder="develop, main, release/…"></label>
+    <datalist id="pr-ramas">${d.ramas.map((r) => `<option value="${esc(r)}">`).join('')}</datalist>
+    <label>Rama origen (se crea si no existe)<input id="pr-origen" data-borrador="prOrigen" value="${esc(b.prOrigen ?? '')}"></label>
+    <label class="ancho">Título<input id="pr-titulo" data-borrador="prTitulo" value="${esc(b.prTitulo ?? '')}"></label>
+  </div>`;
+  html += `<div class="sutil">Repositorio ${esc(d.azure.org)}/${esc(d.azure.proyecto)}/${esc(d.azure.repo)} · rama actual <code>${esc(d.ramaActual)}</code>${d.item ? ` · se enlaza a ${esc(d.item.tipo)} ${esc(d.item.id)}` : ''}</div>`;
+  if (d.archivos.length) {
+    const sel = new Set(b.prArchivos ?? []);
+    html += `<h5>Archivos del commit (${sel.size} de ${d.archivos.length})</h5><div class="pr-arch">${d.archivos.map((a) => `<label><input type="checkbox" data-pr-archivo="${esc(a.ruta)}"${sel.has(a.ruta) ? ' checked' : ''}> ${tg(a.estado, a.estado === 'nuevo' ? 't-new' : a.estado === 'borrado' ? 't-del' : 't-mod')} <code>${esc(a.ruta)}</code>${a.delRun ? '' : ' <span class="sutil">(no lo tocó la corrida)</span>'}</label>`).join('')}</div>`;
+  } else html += nada('No hay cambios sin commit: se crea el PR con los commits que ya tiene la rama origen.');
+  html += `<details><summary>Descripción del PR</summary><div class="texto">${esc(d.descripcion)}</div></details>`;
+  html += `<div style="margin-top:10px"><button class="btn ok" data-pr="crear"${d.enCurso || p.creando ? ' disabled' : ''}>${d.enCurso || p.creando ? '⏳ Subiendo rama y creando PR…' : '🔀 Crear pull request'}</button></div>`;
   return html;
+}
+
+async function crearPrDesdeDashboard() {
+  const runId = vista.detalle?.estado?.runId;
+  const b = vista.borrador;
+  if (!b.prDestino?.trim()) { alert('Escribe o elige la rama destino del PR.'); return $('#pr-destino')?.focus(); }
+  const archivos = b.prArchivos ?? [];
+  if (vista.pr?.datos?.archivos.length && !archivos.length) { alert('Elige al menos un archivo para el commit.'); return; }
+  if (!confirm(`Se hará commit de ${archivos.length} archivo(s) en "${b.prOrigen}", push a origin y PR hacia "${b.prDestino}". ¿Continuar?`)) return;
+  vista.pr.creando = true;
+  renderConservando();
+  try {
+    await api(`/api/corridas/${encodeURIComponent(runId)}/pr`, {
+      method: 'POST',
+      headers: { 'x-pdd': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ destino: b.prDestino.trim(), origen: b.prOrigen.trim(), titulo: b.prTitulo.trim(), archivos }),
+    });
+    vista.pr = null;
+  } catch (err) {
+    alert(`No se pudo crear el PR: ${err.message}`);
+    if (vista.pr) vista.pr.creando = false;
+  }
+  refrescar();
 }
 
 function resumenArgs(ev) {
@@ -301,8 +441,17 @@ function lineaEvento(ev) {
     case 'errorOccurred': color = '#ef4444'; titulo = '❌ Error'; det = ev.resultado ?? ''; break;
     case 'sessionEnd': color = '#a78bfa'; titulo = `Fin de sesión ${ev.motivoFin ?? ''}`; break;
     case 'planAprobado': color = '#f59e0b'; titulo = '✋ Plan aprobado desde el dashboard'; break;
+    case 'control': {
+      const t = { aprobar: '✋ Aprobaste el plan', rechazar: '✋ Rechazaste el plan', instruccion: '💬 Enviaste una instrucción', pausar: '⏸ Pausaste la corrida', reanudar: '▶ Reanudaste la corrida', detener: '⏹ Detuviste la corrida' };
+      color = ev.accion === 'rechazar' || ev.accion === 'detener' ? '#ef4444' : '#f59e0b'; titulo = `${t[ev.accion] ?? ev.accion} (dashboard)`; det = ev.texto ?? ''; break;
+    }
+    case 'retenido': color = '#f59e0b'; titulo = ev.motivo === 'pausa' ? `⏸ Agente retenido por la pausa · ${ev.herramienta ?? ''}` : '✋ Delegación de F5 retenida hasta tu decisión'; break;
+    case 'prCreado': color = '#22c55e'; titulo = `🔀 PR #${ev.pr} ${ev.existente ? 'ya existía' : 'creado'}: ${ev.origen} → ${ev.destino}`; det = [ev.url, ...(ev.archivos ?? [])].filter(Boolean).join('\n'); break;
+    case 'prFallido': color = '#ef4444'; titulo = '🔀 No se pudo crear el PR'; det = ev.motivo ?? ''; break;
     default:
   }
+  if (ev.instrucciones?.length) titulo += ` · 💬 recibió ${ev.instrucciones.length} instrucción(es)`;
+  if (ev.esperaMs > 1500) det += `${det ? '\n' : ''}esperó ${Math.round(ev.esperaMs / 1000)} s`;
   if (ev.errorHook) det += `\n[error del hook] ${ev.errorHook}`;
   return `<li style="--c:${color}"><span class="h">${esc(hora(ev.t))}</span>${esc(titulo)}${ev.fase && !titulo.includes(ev.fase) ? ` <span class="chip">${esc(ev.fase)}</span>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}</li>`;
 }
@@ -372,6 +521,7 @@ function renderCorrida() {
   $('#principal').innerHTML = `
     <div class="d-head"><div><h3>${esc(e.requerimiento || `Corrida ${e.runId}`)}</h3><div class="chips">${chipsCorrida(d)}</div></div><span class="sutil mono">${esc(e.runId)}</span></div>
     ${aviso(d)}
+    ${panelControl(d)}
     ${pipeline(e, d.consumo)}
     <div class="tabs">${TABS.map(([k, t]) => `<button class="tab${!vista.fase && vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(t)}</button>`).join('')}${vista.fase ? `<button class="tab on">Fase ${esc(vista.fase)}</button>` : ''}</div>
     <div class="pane">${contenido}</div>`;
@@ -424,14 +574,87 @@ async function navegar() {
   render();
 }
 
+// Re-renderiza sin perder el foco ni el cursor del campo en el que el usuario está escribiendo.
+function renderConservando() {
+  const a = document.activeElement;
+  const id = a?.id && ['filtro', 'instruccion', 'comentario', 'pr-destino', 'pr-origen', 'pr-titulo'].includes(a.id) ? a.id : null;
+  const [ini, fin] = id ? [a.selectionStart, a.selectionEnd] : [];
+  render();
+  if (!id) return;
+  const n = document.getElementById(id);
+  if (n) { n.focus(); n.setSelectionRange(ini, fin); }
+}
+
+function pitar() {
+  try {
+    const ctx = new AudioContext();
+    [0, 0.18].forEach((t, i) => {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.frequency.value = i ? 660 : 880;
+      g.gain.setValueAtTime(0.15, ctx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t + 0.15);
+      o.connect(g).connect(ctx.destination);
+      o.start(ctx.currentTime + t);
+      o.stop(ctx.currentTime + t + 0.16);
+    });
+  } catch { /* el navegador puede bloquear el audio sin interacción previa */ }
+}
+
+// Suena cuando la corrida pasa a necesitar al usuario o termina.
+function avisarCambio() {
+  const d = vista.detalle;
+  if (!d?.estado) return;
+  const clave = `${d.estado.runId}:${d.estado.estado}:${agenteRetenido(d) ?? ''}`;
+  const previa = vista.avisoClave;
+  vista.avisoClave = clave;
+  if (!vista.sonido || !previa || previa === clave || !previa.startsWith(`${d.estado.runId}:`)) return;
+  if (['esperando_aprobacion', 'esperando_input', 'detenida', 'cerrada'].includes(d.estado.estado) || agenteRetenido(d)) pitar();
+}
+
 let pendiente = null;
 function refrescar() {
   clearTimeout(pendiente);
   pendiente = setTimeout(async () => {
-    if (document.activeElement?.id === 'filtro') return;
     await Promise.all([cargarLista(), cargarSeleccion()]).catch(() => {});
-    render();
+    avisarCambio();
+    renderConservando();
   }, 350);
+}
+
+async function ordenar(boton) {
+  const accion = boton.dataset.orden;
+  const runId = vista.detalle?.estado?.runId;
+  if (!runId) return;
+  let texto = '';
+  if (accion === 'instruccion') {
+    texto = ($('#instruccion')?.value ?? '').trim();
+    if (!texto) return $('#instruccion')?.focus();
+  } else if (accion === 'aprobar' || accion === 'rechazar') {
+    texto = ($('#comentario')?.value ?? '').trim();
+    if (accion === 'rechazar' && !texto) {
+      alert('Escribe en el comentario por qué rechazas el plan: el agente de plan lo recibe para rehacerlo.');
+      return $('#comentario')?.focus();
+    }
+  } else if (accion === 'detener') {
+    const nota = prompt('¿Detener la corrida? El agente no podrá editar, ejecutar ni delegar más. Motivo (opcional):', '');
+    if (nota === null) return;
+    texto = nota.trim();
+  } else if (accion === 'pausar') texto = '';
+  boton.disabled = true;
+  try {
+    await api(`/api/corridas/${encodeURIComponent(runId)}/${accion}`, {
+      method: 'POST',
+      headers: { 'x-pdd': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ texto }),
+    });
+    if (accion === 'instruccion') vista.borrador.instruccion = '';
+    if (accion === 'aprobar' || accion === 'rechazar') vista.borrador.comentario = '';
+    refrescar();
+  } catch (e) {
+    alert(`No se pudo ${accion}: ${e.message}`);
+    boton.disabled = false;
+  }
 }
 
 function vivo() {
@@ -442,23 +665,38 @@ function vivo() {
 }
 
 document.addEventListener('click', async (ev) => {
-  const t = ev.target.closest('[data-tab],[data-fase],#aprobar,.tl li');
+  const t = ev.target.closest('[data-tab],[data-fase],[data-orden],[data-pr],#sonido,.tl li');
   if (!t) return;
   if (t.dataset.tab) { vista.tab = t.dataset.tab; vista.fase = null; render(); }
   else if (t.dataset.fase) { vista.fase = vista.fase === t.dataset.fase ? null : t.dataset.fase; render(); }
-  else if (t.id === 'aprobar') {
-    t.disabled = true;
-    try {
-      await api(`/api/corridas/${encodeURIComponent(vista.detalle.estado.runId)}/aprobar`, { method: 'POST', headers: { 'x-pdd': '1' } });
-      refrescar();
-    } catch (e) {
-      alert(`No se pudo aprobar: ${e.message}`);
-      t.disabled = false;
-    }
+  else if (t.dataset.orden) await ordenar(t);
+  else if (t.dataset.pr === 'crear') await crearPrDesdeDashboard();
+  else if (t.dataset.pr === 'recargar') { vista.pr = null; render(); }
+  else if (t.id === 'sonido') {
+    vista.sonido = !vista.sonido;
+    localStorage.setItem('pdd-sonido', vista.sonido ? '1' : '0');
+    if (vista.sonido) pitar();
+    render();
   } else t.classList.toggle('abre');
 });
 
+document.addEventListener('keydown', (ev) => {
+  if (ev.target.id === 'instruccion' && ev.key === 'Enter') {
+    ev.preventDefault();
+    const b = document.querySelector('[data-orden="instruccion"]');
+    if (b) ordenar(b);
+  }
+});
+
 document.addEventListener('input', (ev) => {
+  if (ev.target.id === 'instruccion' || ev.target.id === 'comentario') {
+    vista.borrador[ev.target.id] = ev.target.value;
+    return;
+  }
+  if (ev.target.dataset.borrador) {
+    vista.borrador[ev.target.dataset.borrador] = ev.target.value;
+    return;
+  }
   if (ev.target.id !== 'filtro') return;
   vista.filtro = ev.target.value;
   const pos = ev.target.selectionStart;
@@ -466,6 +704,15 @@ document.addEventListener('input', (ev) => {
   const f = $('#filtro');
   f.focus();
   f.setSelectionRange(pos, pos);
+});
+
+document.addEventListener('change', (ev) => {
+  const ruta = ev.target.dataset?.prArchivo;
+  if (ruta === undefined) return;
+  const sel = new Set(vista.borrador.prArchivos ?? []);
+  if (ev.target.checked) sel.add(ruta); else sel.delete(ruta);
+  vista.borrador.prArchivos = [...sel];
+  renderConservando();
 });
 
 window.addEventListener('hashchange', navegar);

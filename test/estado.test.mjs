@@ -1,14 +1,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, permisoEdicion, permisoComando, esAfirmativo } from '../lib/estado.mjs';
+import { crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo } from '../lib/estado.mjs';
 import { FASES } from '../lib/fases.mjs';
 
 const proyecto = path.resolve('/tmp/proy');
 
-function corrida(autonomia = 'supervisado', omitidas = ['F4', 'F7', 'F8']) {
+function corrida(autonomia = 'supervisado', omitidas = ['F4', 'F7', 'F8'], aprobarEn = 'chat') {
   const config = {
-    general: { autonomia, coberturaMinima: 80, reintentosMaximos: 2, umbralAmbiguedad: 0.3 },
+    general: { autonomia, coberturaMinima: 80, reintentosMaximos: 2, umbralAmbiguedad: 0.3, aprobarEn },
     fases: FASES.map((f) => ({ id: f.id, agente: omitidas.includes(f.id) ? null : `ag-${f.id}`, omitida: omitidas.includes(f.id), motivo: '' })),
   };
   return crearCorrida({ proyecto, runId: 'r1', sessionId: 's1', requerimiento: 'HU', config });
@@ -33,6 +33,30 @@ test('las fases van en orden, F1 se puede saltar y F5 exige aprobación en super
   aprobar(e, 'chat', 'sí');
   assert.equal(e.estado, 'en_curso');
   assert.ok(puedeIniciar(e, 'F5', 'ag-F5').ok);
+});
+
+test('aprobación en el dashboard: el rechazo devuelve a F3 con el comentario sin gastar reintentos automáticos', () => {
+  const e = corrida('supervisado', ['F4', 'F7', 'F8'], 'dashboard');
+  iniciarFase(e, 'F2', 'ag-F2');
+  cerrarFase(e, 'F2', {}, ok);
+  iniciarFase(e, 'F3', 'ag-F3');
+  const sig = cerrarFase(e, 'F3', {}, ok);
+  assert.match(sig, /dashboard[\s\S]*No le preguntes con ask_user[\s\S]*delega F5/);
+  for (let i = 1; i <= 4; i++) {
+    rechazarPlan(e, 'dashboard', `falta validar el id ${i}`);
+    assert.equal(e.estado, 'en_curso');
+    assert.equal(e.fases.F3.estado, 'fallo');
+    assert.match(siguiente(e), /delega F3/);
+    assert.match(e.fases.F3.ultimoFallo, new RegExp(`rechazó el plan: falta validar el id ${i}`));
+    assert.ok(puedeIniciar(e, 'F3', 'ag-F3').ok, `rechazo ${i} no consume los reintentos automáticos`);
+    iniciarFase(e, 'F3', 'ag-F3');
+    cerrarFase(e, 'F3', {}, ok);
+    assert.equal(e.estado, 'esperando_aprobacion');
+  }
+  assert.equal(e.aprobaciones.rechazos.length, 4);
+  detenerPorUsuario(e, 'cambió el alcance');
+  assert.equal(e.estado, 'detenida');
+  assert.match(e.motivo, /usuario[\s\S]*cambió el alcance/);
 });
 
 test('un fallo en F6 indica reintentar F5 y se detiene al agotar reintentos', () => {
