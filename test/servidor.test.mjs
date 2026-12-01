@@ -21,7 +21,7 @@ function pedir(puerto, ruta, { method = 'GET', headers = {}, body } = {}) {
 }
 
 test('servidor: salud, corridas, aprobación protegida, eventos y dashboard', async (t) => {
-  const p = proyectoTemporal({ claude: ['archi', 'builder', 'ranger'], config: 'arquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\nrefinar: no\n' });
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: 'plan: builder\nimplementar: builder\npruebas: ranger\n' });
   const puerto = 20000 + Math.floor(Math.random() * 20000);
   const env = { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_PUERTO: String(puerto), PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1' };
   const ini = spawnSync(process.execPath, [path.join(RAIZ, 'bin', 'pdd.mjs'), 'iniciar', '--titulo', 'HU-9', '--proyecto', p.proyecto, '--sin-navegador'], { env, encoding: 'utf8' });
@@ -34,9 +34,9 @@ test('servidor: salud, corridas, aprobación protegida, eventos y dashboard', as
   assert.equal((await pedir(puerto, '/api/salud', { headers: { host: 'malo.com' } })).codigo, 403);
   const lista = JSON.parse((await pedir(puerto, '/api/corridas')).datos);
   assert.equal(lista[0].runId, runId);
-  assert.equal(lista[0].fases.F1, 'omitida');
+  assert.equal(lista[0].fases.F1, undefined);
   const detalle = JSON.parse((await pedir(puerto, `/api/corridas/${runId}`)).datos);
-  assert.match(detalle.siguiente, /delega F2/);
+  assert.match(detalle.siguiente, /delega F3/);
   assert.equal((await pedir(puerto, `/api/corridas/${runId}/aprobar`, { method: 'POST' })).codigo, 403);
   assert.equal((await pedir(puerto, `/api/corridas/${runId}/aprobar`, { method: 'POST', headers: { 'x-pdd': '1' } })).codigo, 409);
   assert.equal((await pedir(puerto, '/events', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"evento":"x"}' })).codigo, 200);

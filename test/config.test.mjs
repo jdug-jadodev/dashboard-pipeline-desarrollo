@@ -2,14 +2,26 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsear, resolver, detectarAgentes, serializar, proponer } from '../lib/config.mjs';
+import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases } from '../lib/config.mjs';
 import { proyectoTemporal } from './util.mjs';
 
-test('parsear acepta comentarios y reporta claves desconocidas', () => {
-  const { valores, errores } = parsear('autonomia: autonomo  # comentario\nplan: "builder"\nfoo: bar\nlinea mala');
+test('parsear acepta comentarios, reporta claves desconocidas y tolera las obsoletas', () => {
+  const { valores, errores, obsoletas } = parsear('autonomia: autonomo  # comentario\nplan: "builder"\nfoo: bar\nlinea mala\nrefinar: epicureo\naprobar-en: dashboard');
   assert.equal(valores.autonomia, 'autonomo');
   assert.equal(valores.plan, 'builder');
   assert.equal(errores.length, 2);
+  assert.deepEqual(obsoletas, ['refinar', 'aprobar-en']);
+});
+
+test('--fases deja solo las pedidas, acepta nombres y valida dependencias', () => {
+  const fases = ['F3', 'F4', 'F5', 'F6', 'F7', 'F8'].map((id) => ({ id, nombre: id, agente: 'a', omitida: id === 'F7', motivo: id === 'F7' ? 'argos todavía no está instalado' : '' }));
+  const r = seleccionarFases(fases, 'Pruebas, code review');
+  assert.deepEqual(r.errores, []);
+  assert.deepEqual(r.fases.filter((f) => !f.omitida).map((f) => f.id), ['F6', 'F8']);
+  assert.ok(r.fases.find((f) => f.id === 'F3').noPedida);
+  assert.match(seleccionarFases(fases, 'seguridad-plan').errores[0], /plan/);
+  assert.match(seleccionarFases(fases, 'refinar').errores[0], /no conozco/);
+  assert.match(seleccionarFases(fases, 'sast').avisos[0], /argos/);
 });
 
 test('detecta agentes por frontmatter o nombre de archivo y sin duplicados', (t) => {
@@ -27,7 +39,7 @@ test('sin archivo propone agentes PAP y omite los del pipeline no instalados', (
   process.env.COPILOT_HOME = p.home;
   const r = resolver(p.proyecto);
   assert.equal(r.existeArchivo, false);
-  assert.equal(r.propuesta.refinar, 'epicureo');
+  assert.equal(r.propuesta.refinar, undefined);
   assert.equal(r.propuesta.plan, 'builder');
   assert.equal(r.propuesta.pruebas, 'ranger');
   assert.equal(r.propuesta['seguridad-plan'], 'argos-pre');
@@ -57,7 +69,7 @@ test('propone por nombre en español o por descripción, prefiere el proyecto y 
     ag('pap-builder', 'usuario'),
     ag('agent-orchestrator', 'github', 'Orquesta developer y tester'),
   ]);
-  assert.deepEqual([r.arquitectura, r.plan, r.implementar, r.pruebas, r.refinar], ['analista', 'planificador', 'dev', 'probador', 'no']);
+  assert.deepEqual([r.plan, r.implementar, r.pruebas], ['planificador', 'dev', 'probador']);
 });
 
 test('en Windows un agente con tools [Bash] queda sin terminal y el pipeline lo avisa', (t) => {
@@ -93,6 +105,6 @@ test('con archivo: prefijos de origen, colisiones y agentes faltantes', (t) => {
   assert.equal(f.F5.origen, 'claude');
   assert.ok(r.avisos.some((a) => a.includes('claude:builder')));
   assert.ok(r.errores.some((e) => e.includes('noexiste')));
-  assert.ok(f.F1.omitida);
+  assert.ok(r.avisos.some((a) => /"arquitectura".*ya no se usa/.test(a)));
   assert.ok(f.F7.omitida, 'argos no instalado: se omite con aviso');
 });

@@ -6,7 +6,7 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
-import { NOMBRE_CONFIG, resolver, serializar, detectarAgentes } from '../lib/config.mjs';
+import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
 import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, registrarVerificacion, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
@@ -66,7 +66,7 @@ function abrirNavegador(u) {
 }
 
 function tablaFases(cfg) {
-  return cfg.fases.map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${f.omitida ? `(omitida: ${f.motivo})` : `${f.agente}${f.origen ? ` [${f.origen}]` : ''}`}`).join('\n');
+  return cfg.fases.filter((f) => !f.noPedida).map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${f.omitida ? `(omitida: ${f.motivo})` : `${f.agente}${f.origen ? ` [${f.origen}]` : ''}`}`).join('\n');
 }
 
 async function iniciar(o) {
@@ -87,6 +87,17 @@ async function iniciar(o) {
     console.log(`Configuración inválida (${cfg.archivo}):\n- ${cfg.errores.join('\n- ')}\n\nAgentes disponibles: ${cfg.agentes.map((a) => `${a.origen}:${a.nombre}`).join(', ')}`);
     process.exitCode = 1;
     return;
+  }
+  if (typeof o.fases === 'string') {
+    const sel = seleccionarFases(cfg.fases, o.fases);
+    if (sel.errores.length) {
+      console.log(`Fases inválidas:\n- ${sel.errores.join('\n- ')}`);
+      process.exitCode = 1;
+      return;
+    }
+    cfg.fases = sel.fases;
+    cfg.pedidas = sel.pedidas;
+    cfg.avisos.push(...sel.avisos);
   }
   const previa = cargarActual(proyecto);
   if (activa(previa) && !o.continuar) {
@@ -128,7 +139,7 @@ async function iniciar(o) {
     `Corrida ${runId} iniciada (${cfg.general.autonomia}, cobertura mínima ${cfg.general.coberturaMinima}%).`,
     `Dashboard: ${url(runId)}`,
     '',
-    'Fases y agentes:',
+    'Fases de esta corrida:',
     tablaFases(cfg),
     ...(cfg.avisos.length ? ['', 'Avisos:', ...cfg.avisos.map((a) => `- ${a}`)] : []),
     ...(item ? ['', `Work item leído de Azure DevOps (el pipeline se lo pasa a cada fase; no hace falta que lo copies):`, '', item.markdown] : []),
@@ -510,7 +521,7 @@ async function escrituraCmd(o) {
 }
 
 const AYUDA = `pdd <comando>
-  iniciar [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida (--item lee el work item de Azure DevOps)
+  iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision; sin --fases van todas) (--item lee el work item de Azure DevOps)
   estado [--json]          fases y resultado de la corrida actual
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)

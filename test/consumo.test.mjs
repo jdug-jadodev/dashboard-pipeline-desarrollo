@@ -44,7 +44,7 @@ test('reparte el consumo de Copilot CLI entre orquestador, fases e intentos, sol
 });
 
 test('creditos-maximos detiene la corrida al iniciar una fase y pdd consumo lo reporta', (tt) => {
-  const p = proyectoTemporal({ claude: ['archi', 'builder', 'ranger'], config: 'autonomia: autonomo\ncreditos-maximos: 10\nrefinar: no\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\n' });
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: 'autonomia: autonomo\ncreditos-maximos: 10\nplan: builder\nimplementar: builder\npruebas: ranger\n' });
   tt.after(p.limpiar);
   const env = { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1' };
   const correr = (args, input) => spawnSync(process.execPath, args, { env, encoding: 'utf8', input });
@@ -55,7 +55,7 @@ test('creditos-maximos detiene la corrida al iniciar una fase y pdd consumo lo r
   const ahora = Date.now();
   fs.writeFileSync(path.join(dirSesion, 'events.jsonl'), `${JSON.stringify({ type: 'session.usage_record', timestamp: new Date(ahora).toISOString(), data: { usage: { model: 'm1', inputTokens: 5000, outputTokens: 50, accounting: { sourceSessionId: 's1' }, copilotUsage: { totalNanoAiu: 12e9 } } } })}\n`);
   const r = correr([path.join(RAIZ, 'hooks', 'observer-hook.mjs'), 'preToolUse'], JSON.stringify({
-    sessionId: 's1', cwd: p.proyecto, toolName: 'task', toolArgs: { agent_type: 'archi', mode: 'sync', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=F2] HU` },
+    sessionId: 's1', cwd: p.proyecto, toolName: 'task', toolArgs: { agent_type: 'builder', mode: 'sync', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=F3] HU` },
   }));
   const salida = JSON.parse(r.stdout);
   assert.equal(salida.permissionDecision, 'deny');

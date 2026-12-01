@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
 
-const general = { coberturaMinima: 80, umbralAmbiguedad: 0.3 };
+const general = { coberturaMinima: 80 };
 
 test('extrae el último bloque pipeline-de-desarrollo y acepta json con fase y status', () => {
   const t = '```pipeline-de-desarrollo\n{"a":1}\n```\ntexto\n```pipeline-de-desarrollo\n{"fase":"F3","status":"completed"}\n```';
@@ -22,9 +22,8 @@ test('valida los datos obligatorios de cada fase', () => {
   assert.deepEqual(validar('F6', { status: 'failed', summary: 'x', data: {} }), []);
 });
 
-test('gates: ambigüedad, NO-GO, cobertura, críticos y comentarios por corregir', () => {
+test('gates: NO-GO, cobertura, críticos y comentarios por corregir', () => {
   const c = (data, extra = {}) => ({ status: 'completed', summary: 's', data, ...extra });
-  assert.equal(evaluar('F1', c({ ambiguedad: 0.5 }), general).resultado, 'requiere_input');
   assert.equal(evaluar('F4', c({ riesgos: [] }, { veredicto: 'NO-GO' }), general).resultado, 'fallo');
   assert.equal(evaluar('F4', c({ riesgos: [{ severidad: 'alta' }] }, { veredicto: 'GO' }), general).resultado, 'fallo');
   assert.equal(evaluar('F4', c({ riesgos: [{ severidad: 'alta', correccion: 'x' }] }, { veredicto: 'GO' }), general).resultado, 'ok');
@@ -36,6 +35,6 @@ test('gates: ambigüedad, NO-GO, cobertura, críticos y comentarios por corregir
 });
 
 test('contrato mínimo pasa solo en fases que no deciden con datos', () => {
-  assert.equal(evaluar('F2', minimo('F2', 'respuesta'), general).resultado, 'ok');
+  assert.equal(evaluar('F5', minimo('F5', 'respuesta'), general).resultado, 'ok');
   assert.equal(evaluar('F6', minimo('F6', 'respuesta'), general).resultado, 'fallo');
 });

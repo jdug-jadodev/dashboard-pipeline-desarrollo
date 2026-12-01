@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { proyectoTemporal, bloque } from './util.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG = 'autonomia: supervisado\ncobertura-minima: 80\nrefinar: no\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\n';
+const CONFIG = 'autonomia: supervisado\ncobertura-minima: 80\nplan: builder\nimplementar: builder\npruebas: ranger\n';
 
 function pedir(puerto, ruta, body) {
   return new Promise((ok, mal) => {
@@ -27,7 +27,7 @@ const negado = (o) => o.permissionDecision === 'deny';
 const tarea = (runId, fase, agente) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X` } });
 
 function preparar(t) {
-  const p = proyectoTemporal({ claude: ['archi', 'builder', 'ranger'], config: CONFIG });
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG });
   const puerto = 20000 + Math.floor(Math.random() * 20000);
   const env = { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_PUERTO: String(puerto), PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1', PDD_SONDEO_MS: '50' };
   const ini = spawnSync(process.execPath, [path.join(RAIZ, 'bin', 'pdd.mjs'), 'iniciar', '--titulo', 'HU-7', '--proyecto', p.proyecto, '--sin-navegador'], { env, encoding: 'utf8' });
@@ -58,42 +58,21 @@ function preparar(t) {
   return { p, runId, hook, hookAsync, estado, orden, hastaPlan, listo: new Promise((ok) => srv.stdout.once('data', ok)) };
 }
 
-test('dashboard: retiene F5 hasta decidir, el rechazo vuelve a F3 con el comentario y la aprobación lo suelta', async (t) => {
+test('el plan se aprueba en el chat; el dashboard solo detiene (pausa heredada sigue funcionando)', async (t) => {
   const c = preparar(t);
   await c.listo;
   c.hastaPlan();
   assert.equal(c.estado().estado, 'esperando_aprobacion');
+  const sin = c.hook('preToolUse', tarea(c.runId, 'F5', 'builder'));
+  assert.ok(negado(sin), 'sin aprobación no se implementa y no queda retenido');
+  assert.match(sin.permissionDecisionReason, /apruebe el plan en el chat/);
 
-  let retenido = c.hookAsync('preToolUse', tarea(c.runId, 'F5', 'builder'), 15000);
-  await esperar(400);
-  assert.equal((await c.orden('rechazar', '')).codigo, 409, 'rechazar exige comentario');
-  assert.equal((await c.orden('rechazar', 'usa el validador existente')).codigo, 200);
-  const r1 = await retenido;
-  assert.ok(negado(r1));
-  assert.match(r1.permissionDecisionReason, /rechazó el plan[\s\S]*usa el validador existente[\s\S]*delega F3/);
-  assert.equal(c.estado().fases.F3.estado, 'fallo');
-
-  c.hook('preToolUse', tarea(c.runId, 'F3', 'builder'));
-  assert.match(c.hook('subagentStart', { agentName: 'builder' }).additionalContext, /usa el validador existente/);
-  c.hook('subagentStop', { agentName: 'builder', response: bloque({ fase: 'F3', status: 'completed', summary: 'plan 2', data: { cambios: [{ archivo: 'src/A.java', accion: 'modificar', porque: 'x' }], flujo: ['A'], coberturaEstimada: 85 } }) });
-
-  retenido = c.hookAsync('preToolUse', tarea(c.runId, 'F5', 'builder'), 15000);
-  await esperar(400);
-  assert.equal((await c.orden('aprobar', 'no toques el handler')).codigo, 200);
-  assert.deepEqual(await retenido, {}, 'la aprobación suelta la delegación');
+  c.hook('postToolUse', { toolName: 'ask_user', toolArgs: { message: '¿Apruebas el plan?' }, toolResult: { resultType: 'success', textResultForLlm: 'User responded: {"aprobar_plan": true}' } });
+  assert.deepEqual(c.hook('preToolUse', tarea(c.runId, 'F5', 'builder')), {});
   assert.equal(c.estado().fases.F5.estado, 'en_curso');
-  assert.equal(c.estado().aprobaciones.plan.por, 'dashboard');
-  assert.match(c.hook('subagentStart', { agentName: 'builder' }).additionalContext, /Indicaciones del usuario[\s\S]*no toques el handler/);
-
-  assert.equal((await c.orden('instruccion', 'agrega logs en el use case')).codigo, 200);
-  const post = c.hook('postToolUse', { toolName: 'edit', agentName: 'builder', parentAgentId: 's1', toolArgs: { path: 'src/A.java' }, toolResult: { resultType: 'success' } });
-  assert.match(post.additionalContext, /Instrucción del usuario[\s\S]*agrega logs en el use case/);
-  assert.equal(c.hook('postToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' }, toolResult: { resultType: 'success' } }).additionalContext, undefined, 'se entrega una sola vez');
-  const entregas = JSON.parse(fs.readFileSync(path.join(c.p.proyecto, '.pipeline-de-desarrollo', 'runs', c.runId, 'entregas.json'), 'utf8'));
-  assert.ok(Object.values(entregas).some((x) => x.agente === 'builder' && x.fase === 'F5' && x.evento === 'postToolUse'));
 
   await c.orden('pausar', 'reviso algo');
-  retenido = c.hookAsync('preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } }, 15000);
+  let retenido = c.hookAsync('preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } }, 15000);
   await esperar(400);
   await c.orden('reanudar');
   assert.deepEqual(await retenido, {}, 'reanudar suelta la herramienta retenida');
@@ -107,18 +86,6 @@ test('dashboard: retiene F5 hasta decidir, el rechazo vuelve a F3 con el comenta
   const tras = c.hook('preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } });
   assert.ok(negado(tras), 'detenida por el usuario no deja editar (y la pausa ya no retiene)');
   assert.match(tras.permissionDecisionReason, /detenida por el usuario[\s\S]*cambió el alcance/);
-  assert.equal((await c.orden('instruccion', 'x')).codigo, 409);
-});
-
-test('dashboard: si nadie decide a tiempo, pasa a aprobar en el chat', async (t) => {
-  const c = preparar(t);
-  c.hastaPlan();
-  c.hook('userPromptSubmitted', { prompt: 'continúa' });
-  assert.equal(c.estado().estado, 'esperando_aprobacion', 'en modo dashboard "continúa" no aprueba el plan');
-  const r = await c.hookAsync('preToolUse', tarea(c.runId, 'F5', 'builder'), 300);
-  assert.ok(negado(r));
-  assert.match(r.permissionDecisionReason, /no decidió el plan[\s\S]*aprobar_plan/);
-  assert.equal(c.estado().aprobarEn, 'chat');
 });
 
 test('dashboard: permitir escribir documentos entre fases solo lo da el usuario; el código sigue bloqueado', async (t) => {

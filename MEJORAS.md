@@ -3,6 +3,23 @@
 Estado actual: M1 + M2 funcionando (hook, servidor, dashboard, orquestador, config, gates) y `pdd verificar`
 (el pipeline compila y prueba cuando el agente no tiene shell en Windows). Validado en iconologia con agentes PAP.
 
+## 0. Reajuste: pipeline solo de desarrollo y dashboard de monitoreo
+Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no explicaba con claridad qué pasaba.
+- **Fuera del pipeline:** refinamiento (Epicureo) y arquitectura (Archi). La historia llega ya refinada; el usuario decide cuándo llamar al orquestador.
+- **Fases a pedido:** plan, seguridad del plan, implementación, pruebas, SAST y code review. Si el usuario nombra fases, se corren solo esas (`pdd iniciar --fases pruebas,revision`); si no, el orquestador las deduce y las anuncia en una línea, sin preguntar.
+- **Aprobaciones:** el plan se aprueba en el chat (ask_user) solo si `autonomia: supervisado`. En el dashboard solo se aprueba el **PR**, con evidencia.
+- **Dashboard = monitoreo, métricas y evidencia del uso de IA:** consumo de créditos, historial, qué cambió y por qué, cobertura, seguridad. Único control: «⏹ Detener» y el sonido.
+- Las claves `refinar`, `arquitectura`, `umbral-ambiguedad` y `aprobar-en` ya no se usan (se avisa y se ignoran). Las corridas viejas con F1/F2 se siguen viendo.
+
+| Paso | Qué | Estado |
+|---|---|---|
+| r1 | Quitar F1/F2, fases a pedido, aprobación del plan en el chat | ✅ |
+| r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | |
+| r3 | Hook `notification`: «🔐 La terminal pide permiso: …» en el dashboard con sonido | |
+| r4 | Plan en lenguaje natural: explicación, riesgos con porqué/impacto/mitigación, pestaña «Resumen», diagrama de flujo por capas | |
+| r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | |
+| r6 | Revisor configurable por proyecto (criterios fáciles de cambiar para otros proyectos) | |
+
 ## 1. Consumo de tokens y créditos por fase ✅ hecho
 
 - `lib/consumo.mjs` lee `~/.copilot/session-state/<sesión>/events.jsonl` (`session.usage_record`) y reparte cada llamada al modelo entre orquestador, fase e intento (ventana `subagent.started`→`completed` + historial de la fase + nombre del agente).
@@ -32,7 +49,8 @@ Estado actual: M1 + M2 funcionando (hook, servidor, dashboard, orquestador, conf
 - ✅ El dashboard suena (Web Audio, sin archivos) cuando la corrida necesita tu decisión, retiene al agente, se detiene o se cierra. Se apaga o enciende con 🔔/🔕 y la preferencia queda en el navegador.
 - Pendiente: un sonido distinto por transición (siguiente agente / éxito / fallo), notificación del sistema con el dashboard cerrado y la clave `sonido: si | no` en la config.
 
-## 2b. Dashboard como panel de control ✅ hecho
+## 2b. Dashboard como panel de control ⛔ reemplazado por el reajuste (0)
+Se retiró: el plan se aprueba en el chat y el dashboard solo detiene. Lo que se había hecho:
 - **Aprobar o rechazar el plan desde el dashboard** con comentario. Es el modo por defecto (`aprobar-en: dashboard`; `chat` deja el flujo anterior con ask_user).
   - El pipeline retiene la delegación de F5 hasta que decides, sin gastar tokens mientras espera.
   - El rechazo devuelve el plan a F3 con tu comentario y no consume los reintentos automáticos.
@@ -94,8 +112,9 @@ Reemplazar el texto plano por un resumen tipo reporte, con colores:
 - **Front:** navegador headless (Edge/Playwright) recorre el flujo del criterio y guarda capturas de cada paso.
 - Las evidencias se muestran en el dashboard y en el reporte final.
 
-## 7. Todo desde el dashboard (sin ir y volver a la terminal)
-Hoy varias decisiones esperan en la terminal o en el chat y hay que cambiar de ventana para verlas. La idea es que el dashboard sea el único lugar donde se decide.
+## 7. Todo desde el dashboard (sin ir y volver a la terminal) ⛔ descartado por el reajuste (0)
+Se conserva solo la alarma (sonido + qué espera la terminal); responder se hace en la terminal o el chat.
+Idea original:
 - **Alarma** (sonido + aviso visual parpadeante + notificación del sistema) cada vez que la terminal o el chat espera algo del usuario, no solo en la aprobación del plan:
   - pregunta de ask_user del orquestador o de un subagente;
   - propuesta de `.pipeline-de-desarrollo.yml` en la primera corrida;
@@ -177,7 +196,7 @@ Hoy varias decisiones esperan en la terminal o en el chat y hay que cambiar de v
 
 ### 🟠 Alto: fricción en el uso diario del equipo
 4. ✅ **Conversación en el dashboard (7b):** pestaña «Conversación» con las preguntas de los agentes (formulario, opciones) y tus respuestas por fase, tus mensajes en el chat y lo que te dijo el orquestador (este último solo en Copilot CLI). Las fases muestran 💬 con el conteo de preguntas y ⏳ si alguna espera respuesta; también hay aviso con sonido. La traza `.md` de cada fase trae la sección «Conversación con el usuario». Pendiente: responder desde el dashboard (ver 7).
-5. **Todo desde el dashboard con alarmas (7)** y **modo solo análisis**.
+5. ~~Todo desde el dashboard (7)~~ → reajuste (0): r2–r6.
 6. **Chat de IntelliJ (8):** buena parte del equipo trabaja ahí.
 7. **Prueba real end to end** con Azure real: work item → PR en 963-csmovilidad o iconologia.
 8. **Reducir el contexto del orquestador** (34 % del costo).

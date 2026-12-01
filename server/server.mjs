@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { PUERTO, RAIZ, archivoCorridas, archivoEstado, dirCorrida, dirDatos, dirEventos, leerJson } from '../lib/rutas.mjs';
-import { IDS } from '../lib/fases.mjs';
+import { IDS_HISTORICOS as IDS } from '../lib/fases.mjs';
 import { activa, aprobar, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
 import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';

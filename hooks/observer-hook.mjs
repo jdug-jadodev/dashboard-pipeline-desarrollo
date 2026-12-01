@@ -10,8 +10,8 @@ import { diff } from '../lib/git.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
-  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, esAfirmativo, faseRetomable, generalDe, guardar,
-  iniciarFase, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, retomarFase, rutaTraza, siguiente,
+  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
+  iniciarFase, marcador, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, rechazarPlan, retomarFase, rutaTraza, siguiente,
 } from '../lib/estado.mjs';
 import { leerSesion, normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
 import { conversacion, conversacionMarkdown, desdeConversacion } from '../lib/conversacion.mjs';
@@ -188,15 +188,12 @@ function corridaDe(p, ctx) {
   return gobierna(ctx.estado, ctx) ? { estado: ctx.estado, faseId: null } : { estado: null };
 }
 
-const esperaPlan = (e, faseId) => Boolean(faseId && defFase(faseId)?.requiereAprobacion && e.estado === 'esperando_aprobacion' && e.autonomia === 'supervisado' && e.aprobarEn !== 'chat');
-
 async function retener(p, ctx) {
   let { estado, faseId } = corridaDe(p, ctx);
   if (!estado || !activa(estado)) return null;
   const pausa = () => leerControl(estado).pausa;
-  if (!pausa() && !esperaPlan(estado, faseId)) return null;
-  const motivoEspera = pausa() ? 'pausa' : 'aprobacion';
-  const rechazosAntes = estado.aprobaciones?.rechazos?.length ?? 0;
+  if (!pausa()) return null;
+  const motivoEspera = 'pausa';
   const t0 = Date.now();
   const limite = limiteEspera(p);
   try {
@@ -205,22 +202,12 @@ async function retener(p, ctx) {
   while (Date.now() - t0 < limite) {
     await dormir(SONDEO());
     estado = leerJson(archivoEstado(estado.proyecto, estado.runId)) ?? estado;
-    if (!activa(estado) || (!pausa() && !esperaPlan(estado, faseId))) break;
+    if (!activa(estado) || !pausa()) break;
   }
   ctx.estado = cargarActual(ctx.proyecto);
   Object.assign(ctx.extra, { corrida: estado.runId, fase: faseId ?? estado.faseActiva, esperaMs: Date.now() - t0 });
-  const minutos = Math.max(1, Math.round(limite / 60000));
-  let motivo = null;
-  if (pausa()) motivo = `la corrida está en pausa desde el dashboard${pausa().nota ? ` (${pausa().nota})` : ''}. Termina tu turno ahora sin hacer nada más y dile al usuario que la reanude en el dashboard y te escriba "continúa"`;
-  else if (esperaPlan(estado, faseId)) {
-    estado.aprobarEn = 'chat';
-    guardar(estado);
-    motivo = `el usuario no decidió el plan en el dashboard${limite >= 60000 ? ` en ${minutos} min` : ''}. ${siguiente(estado)}`;
-  } else if ((estado.aprobaciones?.rechazos?.length ?? 0) > rechazosAntes) {
-    const rechazo = estado.aprobaciones.rechazos.at(-1);
-    motivo = `el usuario rechazó el plan desde el dashboard: «${rechazo.texto}». ${siguiente(estado)}`;
-  }
-  if (!motivo) return null;
+  if (!pausa()) return null;
+  const motivo = `la corrida está en pausa${pausa().nota ? ` (${pausa().nota})` : ''}. Termina tu turno ahora sin hacer nada más y dile al usuario que te escriba "continúa" cuando quiera seguir`;
   ctx.extra.decision = 'deny';
   ctx.extra.motivo = motivo;
   return negar('preToolUse', motivo);
@@ -419,11 +406,17 @@ function postToolUse(p, ctx) {
   const estado = ctx.estado;
   if (!gobierna(estado, ctx)) return {};
   ctx.extra.corrida = estado.runId;
-  if (RE_PREGUNTA.test(herramienta) && estado.estado === 'esperando_aprobacion' && esAfirmativo(texto)) {
-    aprobar(estado, 'ask_user', texto);
+  if (RE_PREGUNTA.test(herramienta) && estado.estado === 'esperando_aprobacion' && /aprob|plan/i.test(`${JSON.stringify(args ?? '')} ${texto}`) && (esAfirmativo(texto) || esNegativo(texto))) {
+    if (esAfirmativo(texto)) {
+      aprobar(estado, 'ask_user', texto);
+      guardar(estado);
+      ctx.extra.decision = 'plan-aprobado';
+      return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] Plan aprobado. ${siguiente(estado)}` });
+    }
+    const destino = rechazarPlan(estado, 'ask_user', comentarioDe(texto));
     guardar(estado);
-    ctx.extra.decision = 'plan-aprobado';
-    return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] Plan aprobado. ${siguiente(estado)}` });
+    ctx.extra.decision = 'plan-rechazado';
+    return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] El usuario no aprobó el plan. Vuelve a delegar ${destino} · Plan con ${marcador(estado.runId, destino)}; el pipeline le pasa su comentario.` });
   }
   if (RE_EDICION.test(herramienta)) {
     const rutas = rutasDe(args);
@@ -455,8 +448,7 @@ function userPromptSubmitted(p, ctx) {
     return salidaVsCode('userPromptSubmitted', { additionalContext: recordatorioRonda(retomable, estado) });
   }
   // El prompt de un subagente lo escribe el orquestador, no la persona.
-  const explicito = estado?.aprobarEn === 'chat' || /aprob/i.test(String(p.prompt ?? ''));
-  if (!ctx.padre && estado.estado === 'esperando_aprobacion' && explicito && esAfirmativo(p.prompt)) {
+  if (!ctx.padre && estado.estado === 'esperando_aprobacion' && esAfirmativo(p.prompt)) {
     aprobar(estado, 'chat', p.prompt);
     guardar(estado);
     ctx.extra.decision = 'plan-aprobado';

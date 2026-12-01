@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { proyectoTemporal, bloque } from './util.mjs';
 
 const RAIZ = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const CONFIG = 'autonomia: supervisado\naprobar-en: chat\ncobertura-minima: 80\nrefinar: epicureo\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\n';
+const CONFIG = 'autonomia: supervisado\ncobertura-minima: 80\nplan: builder\nimplementar: builder\npruebas: ranger\n';
 
 function entorno(p, extra = {}) {
   return { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1', ...p.env, ...extra };
@@ -35,10 +35,11 @@ test('sin configuración propone y no crea corrida; con --guardar-config la crea
   t.after(p.limpiar);
   const r1 = pdd(p, 'iniciar', '--titulo', 'HU-1');
   assert.equal(r1.codigo, 2);
-  assert.match(r1.salida, /refinar:\s+epicureo/);
+  assert.match(r1.salida, /plan:\s+builder/);
+  assert.doesNotMatch(r1.salida, /refinar:/);
   const r2 = pdd(p, 'iniciar', '--titulo', 'HU-1', '--guardar-config');
   assert.equal(r2.codigo, 0, r2.salida);
-  assert.match(r2.salida, /Siguiente: delega F1/);
+  assert.match(r2.salida, /Siguiente: delega F3/);
   assert.ok(fs.existsSync(path.join(p.proyecto, '.pipeline-de-desarrollo.yml')));
   assert.match(fs.readFileSync(path.join(p.proyecto, '.git', 'info', 'exclude'), 'utf8'), /\/\.pipeline-de-desarrollo\//);
 });
@@ -64,25 +65,17 @@ test('flujo completo con hooks: gates, contrato, aprobación, reintento y cierre
   assert.equal(ini.codigo, 0, ini.salida);
   const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
 
-  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'))), 'F3 antes de F2');
-  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F2', 'builder'))), 'agente equivocado');
-  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F2', 'archi', { mode: 'background' }))), 'background');
+  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F5', 'builder'))), 'F5 antes de F3');
+  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F3', 'ranger'))), 'agente equivocado');
+  assert.ok(negado(hook(p, 'preToolUse', tarea(runId, 'F3', 'builder', { mode: 'background' }))), 'background');
   assert.ok(negado(hook(p, 'preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } })), 'orquestador no edita');
 
-  assert.deepEqual(hook(p, 'preToolUse', tarea(runId, 'F2', 'archi')), {});
-  assert.equal(estado(p, runId).fases.F1.estado, 'omitida');
-  const inicio = hook(p, 'subagentStart', { agentName: 'archi' });
-  assert.match(inicio.additionalContext, /fase F2/);
+  assert.deepEqual(hook(p, 'preToolUse', tarea(runId, 'F3', 'builder')), {});
+  const inicio = hook(p, 'subagentStart', { agentName: 'builder', agentId: 'a3', parentAgentId: 's1' });
+  assert.match(inicio.additionalContext, /fase F3/);
   assert.ok(negado(hook(p, 'preToolUse', { toolName: 'create', toolArgs: { path: 'src/B.java', file_text: 'x' } })));
-  assert.deepEqual(hook(p, 'preToolUse', { toolName: 'create', toolArgs: { path: 'docs/adr.md' } }), {});
-
-  const sinContrato = hook(p, 'subagentStop', { agentName: 'archi', response: 'hice cosas' });
+  const sinContrato = hook(p, 'subagentStop', { agentName: 'builder', response: 'hice cosas' });
   assert.equal(sinContrato.decision, 'block');
-  const f2 = hook(p, 'subagentStop', { agentName: 'archi', response: bloque({ fase: 'F2', status: 'completed', summary: 'ok', data: { decisiones: ['usar WebClient'] } }) });
-  assert.match(f2.modifiedResponse, /Resultado F2: ok.*Siguiente: delega F3/s);
-
-  hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'));
-  hook(p, 'subagentStart', { agentName: 'builder', agentId: 'a3', parentAgentId: 's1' });
   const enSub = { sessionId: 'a3', parentAgentId: 's1', agentId: 'a3' };
   assert.ok(negado(hook(p, 'preToolUse', { ...enSub, toolName: 'powershell', toolArgs: JSON.stringify({ command: 'Set-Content src/A.java x' }) })), 'shell que escribe en plan, dentro del subagente');
   assert.ok(negado(hook(p, 'preToolUse', { ...enSub, toolName: 'edit', toolArgs: { path: 'src/A.java' } })), 'edit dentro del subagente');
@@ -104,7 +97,7 @@ test('flujo completo con hooks: gates, contrato, aprobación, reintento y cierre
 
   hook(p, 'preToolUse', tarea(runId, 'F6', 'ranger'));
   const malo = hook(p, 'subagentStop', { agentName: 'ranger', response: bloque({ fase: 'F6', status: 'completed', summary: 'x', data: { pruebas: { total: 4, fallidas: 0 }, cobertura: 60 } }) });
-  assert.match(malo.modifiedResponse, /Resultado F6: fallo.*Reintenta: delega F5/s);
+  assert.match(malo.modifiedResponse, /Resultado F6 · Pruebas: fallo.*Reintenta: delega F5/s);
 
   const reintento = tarea(runId, 'F5', 'builder');
   hook(p, 'preToolUse', reintento);
@@ -131,8 +124,8 @@ test('flujo completo con hooks: gates, contrato, aprobación, reintento y cierre
 test('agentes sin terminal: el pipeline crea carpetas, compila y corre pruebas con cobertura', (t) => {
   const sinShell = (n) => [`${n}.md`, n, '[Read, Edit, Bash]'];
   const p = proyectoTemporal({
-    claude: ['archi', sinShell('builder'), sinShell('ranger')],
-    config: 'autonomia: autonomo\ncobertura-minima: 80\nrefinar: no\narquitectura: archi\nplan: builder\nimplementar: builder\npruebas: ranger\ncompilar: node compilar.mjs\nprobar: node probar.mjs\n',
+    claude: [sinShell('builder'), sinShell('ranger')],
+    config: 'autonomia: autonomo\ncobertura-minima: 80\nplan: builder\nimplementar: builder\npruebas: ranger\ncompilar: node compilar.mjs\nprobar: node probar.mjs\n',
   });
   t.after(p.limpiar);
   p.env = { PDD_PLATAFORMA: 'win32' };
@@ -153,8 +146,6 @@ test('agentes sin terminal: el pipeline crea carpetas, compila y corre pruebas c
   const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
   const fase = (id) => estado(p, runId).fases[id];
 
-  hook(p, 'preToolUse', tarea(runId, 'F2', 'archi'));
-  hook(p, 'subagentStop', { agentName: 'archi', response: bloque({ fase: 'F2', status: 'completed', summary: 'ok', data: { decisiones: ['validador'] } }) });
   hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'));
   hook(p, 'subagentStop', { agentName: 'builder', response: bloque({ fase: 'F3', status: 'completed', summary: 'plan', data: { cambios: [{ archivo: nuevo, accion: 'crear', porque: 'x' }], flujo: ['A'], coberturaEstimada: 90 } }) });
 
@@ -210,7 +201,7 @@ test('agentes sin terminal: el pipeline crea carpetas, compila y corre pruebas c
 });
 
 test('otra sesión no queda gobernada por la corrida y el hook nunca falla con entrada inválida', (t) => {
-  const p = proyectoTemporal({ claude: ['archi', 'builder', 'ranger'], config: CONFIG.replace('refinar: epicureo', 'refinar: no') });
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG });
   t.after(p.limpiar);
   pdd(p, 'iniciar', '--titulo', 'HU-2');
   assert.deepEqual(hook(p, 'preToolUse', { sessionId: 'otra', toolName: 'edit', toolArgs: { path: 'src/A.java' } }), {});
@@ -222,37 +213,64 @@ test('otra sesión no queda gobernada por la corrida y el hook nunca falla con e
 });
 
 test('fase en segundo plano: el aviso no la cierra, subagentStop sí, avisa al orquestador y una ronda retomada la reabre', (t) => {
-  const p = proyectoTemporal({ claude: ['epicureo', 'archi', 'builder', 'ranger'], config: CONFIG });
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG.replace('supervisado', 'autonomo') });
   t.after(p.limpiar);
   const ini = pdd(p, 'iniciar', '--titulo', 'HU-9');
   const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
   const dir = path.join(p.proyecto, '.pipeline-de-desarrollo', 'runs', runId);
 
-  hook(p, 'preToolUse', tarea(runId, 'F1', 'epicureo'));
-  hook(p, 'subagentStart', { agentName: 'epicureo', agentId: 'e1', parentAgentId: 's1' });
-  const fondo = hook(p, 'postToolUse', { ...tarea(runId, 'F1', 'epicureo'), toolResult: { resultType: 'success', textResultForLlm: 'Agent moved to background (agent_id: e1). You will be notified when it completes.' } });
+  hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'));
+  hook(p, 'subagentStart', { agentName: 'builder', agentId: 'e1', parentAgentId: 's1' });
+  const fondo = hook(p, 'postToolUse', { ...tarea(runId, 'F3', 'builder'), toolResult: { resultType: 'success', textResultForLlm: 'Agent moved to background (agent_id: e1). You will be notified when it completes.' } });
   assert.match(fondo.additionalContext, /segundo plano/);
-  assert.equal(estado(p, runId).fases.F1.estado, 'en_curso');
-  assert.equal(estado(p, runId).faseActiva, 'F1');
+  assert.equal(estado(p, runId).fases.F3.estado, 'en_curso');
+  assert.equal(estado(p, runId).faseActiva, 'F3');
 
-  const f1 = bloque({ fase: 'F1', status: 'completed', summary: 'refinada v1', data: { ambiguedad: 0.1, criterios: ['c1'], preguntas: [] } });
-  assert.match(hook(p, 'subagentStop', { agentName: 'epicureo', response: f1 }).modifiedResponse, /Resultado F1: ok[\s\S]*Traza completa de F1: .*F1-refinar\.md/);
-  assert.match(fs.readFileSync(path.join(dir, 'F1-refinar.md'), 'utf8'), /# F1 · Refinamiento[\s\S]*refinada v1[\s\S]*Respuesta completa del agente/);
-  assert.match(hook(p, 'userPromptSubmitted', { prompt: '<system_notification> Agent "epicureo" is now idle.' }).additionalContext, /F1 · Refinamiento terminó[\s\S]*Siguiente: delega F2/);
+  const plan = (summary) => bloque({ fase: 'F3', status: 'completed', summary, data: { cambios: [{ archivo: 'src/A.java', accion: 'modificar', porque: 'x' }], flujo: ['A'], coberturaEstimada: 85 } });
+  assert.match(hook(p, 'subagentStop', { agentName: 'builder', response: plan('plan v1') }).modifiedResponse, /Resultado F3 · Plan: ok[\s\S]*Traza completa de F3: .*F3-plan\.md/);
+  assert.match(fs.readFileSync(path.join(dir, 'F3-plan.md'), 'utf8'), /# F3 · Plan[\s\S]*plan v1[\s\S]*Respuesta completa del agente/);
+  assert.match(hook(p, 'userPromptSubmitted', { prompt: '<system_notification> Agent "builder" is now idle.' }).additionalContext, /F3 · Plan[^\n]* terminó[\s\S]*Siguiente: delega F5/);
   assert.equal(hook(p, 'userPromptSubmitted', { prompt: 'hola' }).additionalContext, undefined, 'el aviso se entrega una sola vez');
 
-  const ronda = hook(p, 'userPromptSubmitted', { sessionId: 'e1', parentAgentId: 's1', agentId: 'e1', agentName: 'epicureo', prompt: 'El usuario responde: sí aplica a todos' });
-  assert.match(ronda.additionalContext, /F1 · Refinamiento · ronda 2[\s\S]*```pipeline-de-desarrollo/);
-  assert.equal(estado(p, runId).faseActiva, 'F1');
-  const f1b = bloque({ fase: 'F1', status: 'completed', summary: 'refinada v2', data: { ambiguedad: 0, criterios: ['c1', 'c2'], preguntas: [] } });
-  hook(p, 'subagentStop', { agentName: 'epicureo', response: f1b });
+  const ronda = hook(p, 'userPromptSubmitted', { sessionId: 'e1', parentAgentId: 's1', agentId: 'e1', agentName: 'builder', prompt: 'El usuario responde: sí aplica a todos' });
+  assert.match(ronda.additionalContext, /F3 · Plan[^\n]* · ronda 2[\s\S]*```pipeline-de-desarrollo/);
+  assert.equal(estado(p, runId).faseActiva, 'F3');
+  hook(p, 'subagentStop', { agentName: 'builder', response: plan('plan v2') });
   const e = estado(p, runId);
-  assert.equal(e.fases.F1.estado, 'ok');
-  assert.equal(e.fases.F1.rondas, 2);
-  assert.equal(e.contratos.F1.summary, 'refinada v2');
-  assert.ok(fs.existsSync(path.join(dir, 'F1.intento1.ronda2.respuesta.md')));
-  assert.match(fs.readFileSync(path.join(dir, 'F1-refinar.md'), 'utf8'), /refinada v2[\s\S]*ronda 1: ok[\s\S]*ronda 2: ok/);
+  assert.equal(e.fases.F3.estado, 'ok');
+  assert.equal(e.fases.F3.rondas, 2);
+  assert.equal(e.contratos.F3.summary, 'plan v2');
+  assert.ok(fs.existsSync(path.join(dir, 'F3.intento1.ronda2.respuesta.md')));
+  assert.match(fs.readFileSync(path.join(dir, 'F3-plan.md'), 'utf8'), /plan v2[\s\S]*ronda 1: ok[\s\S]*ronda 2: ok/);
 
-  hook(p, 'preToolUse', tarea(runId, 'F2', 'archi'));
-  assert.match(hook(p, 'subagentStart', { agentName: 'archi' }).additionalContext, /Trazas de las fases anteriores[\s\S]*F1-refinar\.md/);
+  hook(p, 'preToolUse', tarea(runId, 'F5', 'builder'));
+  assert.match(hook(p, 'subagentStart', { agentName: 'builder' }).additionalContext, /Trazas de las fases anteriores[\s\S]*F3-plan\.md/);
+});
+
+test('el usuario rechaza el plan en ask_user: vuelve a F3 con su comentario', (t) => {
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG });
+  t.after(p.limpiar);
+  const runId = pdd(p, 'iniciar', '--titulo', 'HU-3').salida.match(/Corrida (\S+) iniciada/)[1];
+  hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'));
+  hook(p, 'subagentStop', { agentName: 'builder', response: bloque({ fase: 'F3', status: 'completed', summary: 'plan', data: { cambios: [{ archivo: 'src/A.java', accion: 'modificar', porque: 'x' }], flujo: ['A'], coberturaEstimada: 85 } }) });
+  assert.equal(estado(p, runId).estado, 'esperando_aprobacion');
+  const r = hook(p, 'postToolUse', { toolName: 'ask_user', toolArgs: { message: '¿Apruebas el plan?' }, toolResult: { resultType: 'success', textResultForLlm: 'User responded: {"aprobar_plan": false, "comentario": "usa WebClient"}' } });
+  assert.match(r.additionalContext, /delegar F3/);
+  const e = estado(p, runId);
+  assert.notEqual(e.estado, 'esperando_aprobacion');
+  assert.ok(!e.aprobaciones?.plan);
+  assert.match(JSON.stringify(e), /usa WebClient/);
+});
+
+test('iniciar --fases pruebas: solo corre lo pedido y valida dependencias', (t) => {
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG });
+  t.after(p.limpiar);
+  const r = pdd(p, 'iniciar', '--titulo', 'HU-4', '--fases', 'pruebas');
+  assert.equal(r.codigo, 0, r.salida);
+  assert.match(r.salida, /Siguiente: delega F6/);
+  assert.doesNotMatch(r.salida, /F3/);
+  const e = estado(p, r.salida.match(/Corrida (\S+) iniciada/)[1]);
+  assert.equal(e.fases.F3.noPedida, true);
+  assert.equal(e.fases.F6.estado, 'pendiente');
+  assert.equal(pdd(p, 'iniciar', '--titulo', 'HU-5', '--fases', 'magia').codigo, 1);
 });
