@@ -9,6 +9,7 @@ import { consumoDe } from '../lib/consumo.mjs';
 import { conversacion, desdeConversacion, mensajesCopilot } from '../lib/conversacion.mjs';
 import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permitirEscritura, reanudar, revocarEscritura } from '../lib/control.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { crearVigia } from '../lib/esperas.mjs';
 
 const creandoPr = new Set();
 
@@ -16,6 +17,7 @@ const DIR_DASHBOARD = path.join(RAIZ, 'dashboard');
 const INACTIVIDAD = Number(process.env.PDD_INACTIVIDAD_MIN || 480) * 60000;
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 const clientes = new Set();
+let vigia = null;
 let ultimaActividad = Date.now();
 
 function responder(res, codigo, datos, tipo = 'application/json; charset=utf-8') {
@@ -216,6 +218,7 @@ async function manejar(req, res) {
   if (req.method === 'GET' && ruta === '/api/salud') return responder(res, 200, { ok: true, pid: process.pid, puerto: PUERTO, clientes: clientes.size });
   if (req.method === 'GET' && ruta === '/api/corridas') return responder(res, 200, corridas());
   if (req.method === 'GET' && ruta === '/api/sesiones') return responder(res, 200, sesiones());
+  if (req.method === 'GET' && ruta === '/api/esperas') return responder(res, 200, vigia?.esperas() ?? []);
 
   let m = ruta.match(/^\/api\/sesiones\/([\w.-]+)\/eventos$/);
   if (req.method === 'GET' && m) return responder(res, 200, leerSesion(m[1]));
@@ -267,7 +270,8 @@ async function manejar(req, res) {
   return responder(res, 404, { error: 'no existe' });
 }
 
-export function crearServidor() {
+export function crearServidor({ vigiaEsperas = false } = {}) {
+  if (vigiaEsperas && !vigia) vigia = crearVigia({ alCambiar: (lista) => emitir('esperas', lista) });
   return http.createServer((req, res) => {
     manejar(req, res).catch((e) => {
       if (!res.headersSent) responder(res, 400, { error: String(e.message ?? e) });
@@ -277,7 +281,7 @@ export function crearServidor() {
 
 const esPrincipal = process.argv[1] && path.resolve(process.argv[1]).toLowerCase() === path.join(RAIZ, 'server', 'server.mjs').toLowerCase();
 if (esPrincipal || process.argv[2] === 'servidor') {
-  const servidor = crearServidor();
+  const servidor = crearServidor({ vigiaEsperas: true });
   servidor.on('error', (e) => {
     if (e.code === 'EADDRINUSE') process.exit(0);
     throw e;

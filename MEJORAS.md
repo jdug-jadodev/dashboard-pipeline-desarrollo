@@ -15,7 +15,7 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 |---|---|---|
 | r1 | Quitar F1/F2, fases a pedido, aprobación del plan en el chat | ✅ |
 | r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | ✅ tonos distintos (atención, ok, fallo, fin), aviso visible con el texto, notificación del sistema si la pestaña está oculta, contador en el título y banner para activar el audio. Lo que necesita al usuario (atención, fallo) suena en bucle 30 s, hasta que hagas clic, pulses una tecla o «🔕 Silenciar» |
-| r3 | Hook `notification`: «🔐 La terminal pide permiso: …» en el dashboard con sonido | |
+| r3 | «🔐 La terminal pide permiso: …» en el dashboard con sonido | ✅ El servidor lee en vivo `~/.copilot/session-state/*/events.jsonl` (`permission.requested` sin `completed`, `ask_user` sin respuesta). Banner fijo con proyecto, rama, para qué y el comando/archivo, más la alarma de 30 s; se quita solo al responder en la terminal o al cerrar la sesión. Cubre Copilot CLI (también dentro de la terminal de IntelliJ/VS Code). **Pendiente:** el chat de IntelliJ y de VS Code no escribe ese registro, así que sus permisos aún no se detectan |
 | r4 | Plan en lenguaje natural: explicación, riesgos con porqué/impacto/mitigación, pestaña «Resumen», diagrama de flujo por capas | |
 | r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | |
 | r6 | Revisor configurable por proyecto (criterios fáciles de cambiar para otros proyectos) | |

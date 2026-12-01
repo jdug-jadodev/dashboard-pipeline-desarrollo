@@ -10,7 +10,7 @@ const ESTADOS = {
 };
 const FASE_ESTADO = { ok: '✓', fallo: '✗', en_curso: 'en curso', pendiente: 'pendiente', omitida: 'omitida', requiere_input: '⚠ requiere input', por_verificar: '⏳ verificando' };
 
-const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', foto: null };
+const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', foto: null, esperas: [] };
 const $ = (s) => document.querySelector(s);
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -789,9 +789,46 @@ function avisarCambio(listaAntes) {
     else if (c.estado === 'detenida') notificar('fallo', 'Corrida detenida', titulo);
     else if (c.estado === 'cerrada') notificar('fin', 'Corrida cerrada', titulo);
   }
-  const espera = vista.corridas.filter((c) => ['esperando_aprobacion', 'esperando_input'].includes(c.estado)).length + (d?.conversacion?.esperando ? 1 : 0);
+  const espera = vista.corridas.filter((c) => ['esperando_aprobacion', 'esperando_input'].includes(c.estado)).length + (d?.conversacion?.esperando ? 1 : 0) + vista.esperas.length;
   document.title = espera ? `(${espera}) ✋ pipeline-de-desarrollo` : 'pipeline-de-desarrollo';
 }
+
+// ---------- lo que la terminal espera (permisos y preguntas de Copilot CLI) ----------
+
+const hace = (t) => {
+  const s = Math.max(0, Math.round((Date.now() - new Date(t).getTime()) / 1000));
+  return s < 60 ? `hace ${s} s` : `hace ${Math.round(s / 60)} min`;
+};
+
+function pintarEsperas() {
+  const caja = $('#esperas');
+  if (!caja) return;
+  caja.hidden = !vista.esperas.length;
+  caja.innerHTML = vista.esperas.length ? `
+    <div class="esperas-tit">✋ La terminal de Copilot te está esperando (${vista.esperas.length}) <span>Respóndelo en la terminal; este aviso se quita solo.</span></div>
+    ${vista.esperas.map((x) => `
+      <div class="espera ${x.tipo}">
+        <b>${x.tipo === 'pregunta' ? '❓' : '🔐'} ${esc(x.titulo)}</b>
+        <span class="sutil">${esc(x.cwd ? x.cwd.split(/[\\/]/).pop() : x.sesion)}${x.rama ? ` · ${esc(x.rama)}` : ''}${x.subagente ? ' · lo pide un subagente' : ''} · ${hace(x.t)}</span>
+        ${x.porque ? `<div>Para qué: ${esc(x.porque)}</div>` : ''}
+        ${x.detalle ? `<code>${esc(x.detalle)}</code>` : ''}
+      </div>`).join('')}` : '';
+}
+
+function actualizarEsperas(lista, avisar = true) {
+  const antes = new Set(vista.esperas.map((x) => x.id));
+  vista.esperas = Array.isArray(lista) ? lista : [];
+  const nuevas = vista.esperas.filter((x) => !antes.has(x.id));
+  if (avisar && nuevas.length) {
+    const x = nuevas.at(-1);
+    notificar('atencion', x.titulo, [x.porque, x.detalle].filter(Boolean).join(' — '));
+  }
+  if (!vista.esperas.length && antes.size) callar();
+  pintarEsperas();
+  avisarCambio(vista.corridas);
+}
+
+setInterval(() => { if (vista.esperas.length) pintarEsperas(); }, 15000);
 
 let pendiente = null;
 function refrescar() {
@@ -829,6 +866,8 @@ function vivo() {
   fuente.onopen = () => { $('#conexion').style.background = '#22c55e'; };
   fuente.onerror = () => { $('#conexion').style.background = '#ef4444'; };
   fuente.addEventListener('evento', refrescar);
+  fuente.addEventListener('esperas', (ev) => actualizarEsperas(JSON.parse(ev.data)));
+  fuente.addEventListener('open', () => api('/api/esperas').then((l) => actualizarEsperas(l, false)).catch(() => {}));
 }
 
 document.addEventListener('click', async (ev) => {
