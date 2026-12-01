@@ -274,3 +274,33 @@ test('iniciar --fases pruebas: solo corre lo pedido y valida dependencias', (t) 
   assert.equal(e.fases.F6.estado, 'pendiente');
   assert.equal(pdd(p, 'iniciar', '--titulo', 'HU-5', '--fases', 'magia').codigo, 1);
 });
+
+test('agente sin herramientas de escritura (Write/Edit con modelo GPT): no es fallo del código, pide un modelo Claude y no gasta reintentos', (t) => {
+  const p = proyectoTemporal({ claude: [['builder.md', 'builder', '[Read, Grep, Write, Edit]'], 'ranger'], config: 'autonomia: autonomo\nimplementar: builder\npruebas: ranger\n' });
+  t.after(p.limpiar);
+  const ini = pdd(p, 'iniciar', '--titulo', 'HU-6', '--fases', 'implementar');
+  assert.equal(ini.codigo, 0, ini.salida);
+  assert.match(ini.salida, /declara tools Write\/Edit/);
+  assert.match(ini.salida, /Siguiente: delega F5[\s\S]*modelo Claude/);
+  const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
+  const sinEscritura = { agentName: 'builder', response: `No tengo herramientas \`create\`/\`edit\` en esta sesión.\n\n${bloque({ fase: 'F5', status: 'failed', summary: 'esta sesión no dispone de herramientas de escritura', data: { archivos: [] } })}` };
+
+  hook(p, 'preToolUse', tarea(runId, 'F5', 'builder'));
+  const r1 = hook(p, 'subagentStop', sinEscritura);
+  assert.match(r1.modifiedResponse, /sin herramientas de escritura[\s\S]*no consume reintentos[\s\S]*Vuelve a delegar F5/);
+  let e = estado(p, runId);
+  assert.equal(e.fases.F5.estado, 'pendiente');
+  assert.equal(e.fases.F5.historial.at(-1).resultado, 'sin_escritura');
+
+  // Si sí editó, el texto no basta para tratarlo como problema de entorno.
+  assert.deepEqual(hook(p, 'preToolUse', tarea(runId, 'F5', 'builder')), {});
+  hook(p, 'preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' }, agentId: 'b1', parentAgentId: 's1' });
+  hook(p, 'subagentStop', sinEscritura);
+  assert.equal(estado(p, runId).fases.F5.estado, 'fallo');
+
+  assert.deepEqual(hook(p, 'preToolUse', tarea(runId, 'F5', 'builder')), {});
+  hook(p, 'subagentStop', sinEscritura);
+  e = estado(p, runId);
+  assert.equal(e.estado, 'detenida');
+  assert.match(e.motivo, /no recibió herramientas de escritura/);
+});

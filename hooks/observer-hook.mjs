@@ -10,7 +10,7 @@ import { diff } from '../lib/git.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
-  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
+  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, cerrarSinEscritura, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
   iniciarFase, marcador, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, rechazarPlan, retomarFase, rutaTraza, siguiente,
 } from '../lib/estado.mjs';
 import { leerSesion, normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
@@ -144,6 +144,24 @@ function cerrar(estado, faseId, respuesta, contrato) {
   guardar(estado);
   registrarCorrida({ runId: estado.runId, proyecto: estado.proyecto, estado: estado.estado, actualizada: estado.actualizada });
   return { ev, texto };
+}
+
+// El agente dice que no pudo escribir porque no recibió herramientas de edición (p. ej. tools Write/Edit con un modelo GPT).
+const RE_SIN_ESCRITURA = new RegExp([
+  String.raw`(no\s+(dispon|teng|tien|cuent|recib)\w*|sin|carezco|faltan?)\s+(de\s+|con\s+)?(las\s+)?(herramientas?|tools?|permisos?)\s+(de\s+|para\s+)?(escritura|edici[oó]n|editar|escribir|write|edit|` + '`?create)',
+  String.raw`(herramientas?|tools?)[^.\n]{0,60}(solo lectura|read[- ]only)`,
+  String.raw`(don'?t|do not|cannot|can'?t)\s+have\s+(any\s+)?(write|edit|file[- ]editing)\s+(tools|access)`,
+].join('|'), 'i');
+
+function cerrarPorEntorno(estado, faseId, respuesta) {
+  const f = estado.fases[faseId];
+  if (!['F5', 'F6'].includes(faseId) || (f?.ediciones ?? 0) > 0 || !RE_SIN_ESCRITURA.test(String(respuesta ?? ''))) return null;
+  const motivo = `${f.agenteReal || f.agente} no recibió herramientas para editar archivos en esta sesión`;
+  const sig = cerrarSinEscritura(estado, faseId, motivo);
+  guardarContrato(estado, faseId, minimo(faseId, respuesta), respuesta);
+  guardar(estado);
+  registrarCorrida({ runId: estado.runId, proyecto: estado.proyecto, estado: estado.estado, actualizada: estado.actualizada });
+  return { motivo, texto: `${sig}\nTraza completa de ${faseId}: ${f.traza}` };
 }
 
 // Copilot CLI pasa a segundo plano un subagente "sync" que tarda; la herramienta devuelve un aviso, no el resultado.
@@ -302,7 +320,14 @@ function preToolUse(p, ctx) {
   } else if (RE_SHELL.test(herramienta)) {
     r = permisoComando(estado, args?.command ?? args?.cmd ?? args?.input ?? (typeof args === 'string' ? args : ''));
   }
-  if (r.ok) return {};
+  if (r.ok) {
+    const fa = estado.faseActiva;
+    if (RE_EDICION.test(herramienta) && ['F5', 'F6'].includes(fa) && estado.fases[fa]) {
+      estado.fases[fa].ediciones = (estado.fases[fa].ediciones ?? 0) + 1;
+      guardar(estado);
+    }
+    return {};
+  }
   ctx.extra.decision = 'deny';
   ctx.extra.motivo = r.motivo;
   return negar('preToolUse', r.motivo);
@@ -336,6 +361,18 @@ function subagentStop(p, ctx) {
   const faseId = estado.faseActiva;
   Object.assign(ctx.extra, { corrida: estado.runId, fase: faseId });
   const respuesta = p.response ?? p.last_assistant_message ?? '';
+  const entorno = cerrarPorEntorno(estado, faseId, respuesta);
+  if (entorno) {
+    const fe = estado.fases[faseId];
+    if (fe.segundoPlano || fe.retomada) {
+      Object.assign(fe, { segundoPlano: false, retomada: false });
+      estado.avisoOrquestador = { fase: faseId, texto: entorno.texto };
+      guardar(estado);
+    }
+    ctx.extra.decision = 'sin-escritura';
+    ctx.extra.motivo = entorno.motivo;
+    return { modifiedResponse: `${respuesta}\n\n---\n[pipeline-de-desarrollo] ${entorno.texto}` };
+  }
   const { contrato, faltan } = contratoFinal(faseId, respuesta, { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
   if (Array.isArray(contrato?.data?.preguntas) && contrato.data.preguntas.length) ctx.extra.preguntas = contrato.data.preguntas.slice(0, 30);
   const f = estado.fases[faseId];
@@ -397,6 +434,11 @@ function postToolUse(p, ctx) {
       return salidaVsCode('postToolUse', {
         additionalContext: `[pipeline-de-desarrollo] ${faseId} sigue en curso en segundo plano: el agente aún no terminó. Espera su notificación o usa read_agent; el pipeline cierra ${faseId} cuando el agente termine y te avisa. No delegues otra fase ni escribas sus resultados tú mismo mientras tanto.`,
       });
+    }
+    const entorno = cerrarPorEntorno(estado, faseId, texto);
+    if (entorno) {
+      Object.assign(ctx.extra, { decision: 'sin-escritura', motivo: entorno.motivo });
+      return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] ${entorno.texto}` });
     }
     const { contrato } = contratoFinal(faseId, texto);
     const { ev, texto: sig } = cerrar(estado, faseId, texto, contrato);

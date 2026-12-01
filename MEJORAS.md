@@ -162,6 +162,16 @@ Idea original:
   - El dashboard muestra y descarga la traza de cada fase.
   - Opción en la config para copiar también los entregables al repo (por ejemplo `docs/HU-1340486-refinada.md`) cuando el equipo quiera versionarlos.
 
+## 7d. El agente de Implementación quedó sin herramientas de escritura ✅ mitigado
+- Caso real (csmovilidad, corrida `20261201-132347-fe94`): builder terminó F5 dos veces con «esta sesión no dispone de herramientas de escritura» y la fase contó como fallo del código.
+- Causa: builder declara `tools: [Read, Grep, Glob, Bash, Write, Edit]` (formato Claude). En modo auto Copilot le asignó un modelo GPT (`firstDispatchedModel: gpt-6-luna`), que edita con `apply_patch`; `Write/Edit` no existen ahí y `Bash` no existe en Windows, así que quedó con `view` y `rg`. Cuando le tocó Claude sí tuvo `edit`.
+- Hecho:
+  - `pdd iniciar` avisa si el agente de Implementación o Pruebas tiene ese riesgo, y el «Siguiente» le pide al orquestador pasar un modelo Claude en la herramienta de subagentes.
+  - Nueva clave opcional `modelo-escritura` en `.pipeline-de-desarrollo.yml` para fijar el modelo exacto de F5 y F6.
+  - El hook detecta el «sin herramientas de escritura» (si el agente no editó nada) y lo trata como problema de entorno: no consume reintentos, la fase queda pendiente, el orquestador la repite con otro modelo y, si pasa dos veces, la corrida se detiene con la explicación.
+  - En el dashboard: aviso con sonido «el agente no pudo escribir» y la fase lo muestra.
+- Alternativa del usuario: fijar el modelo con `/model` o, solo para builder, en `/subagents`.
+
 ## 8. Chat de IntelliJ
 - Copilot para JetBrains lee hooks solo de `.github/hooks/` del repo (en preview) y agentes de `.github/agents/`; `pdd instalar` hoy solo escribe en `~/.copilot` (CLI y VS Code).
 - Agregar `pdd instalar --repo`: copia hooks y agentes al `.github/` del repo, excluidos de git en `.git/info/exclude`.

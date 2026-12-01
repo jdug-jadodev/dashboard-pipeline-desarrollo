@@ -63,6 +63,8 @@ Las fases que no se pidieron o que el pipeline marque como omitidas no se ejecut
 
 Si el agente de Implementación o Pruebas no tiene terminal (pasa con agentes `tools: [Bash]` en Windows), el pipeline compila y ejecuta las pruebas. Cuando "Siguiente" te pida ejecutar `{{PDD}} verificar`, hazlo con una espera larga y sigue lo que responda.
 
+Si "Siguiente" te pide pasar un modelo (`model`) al delegar, pásalo en la herramienta de subagentes: hay agentes que con ciertos modelos quedan sin herramientas de escritura. Si el pipeline dice que el agente terminó **sin herramientas de escritura**, no es un fallo del código: vuelve a delegar la misma fase como te indique y nunca escribas tú los archivos.
+
 ## Reglas
 
 - Nunca edites código ni ejecutes comandos que escriban archivos: eso lo hacen los agentes de Implementación y Pruebas. Tampoco compiles ni ejecutes pruebas por tu cuenta: para eso está `{{PDD}} verificar`.

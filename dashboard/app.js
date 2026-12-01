@@ -77,7 +77,7 @@ function resultadoFase(id, f, c) {
   const reint = f.intentos > 1 ? ` · ↺${f.intentos - 1}` : '';
   if (f.estado === 'omitida') return esc(f.motivo || 'omitida');
   if (f.estado === 'en_curso') return `intento ${f.intentos}`;
-  if (f.estado === 'pendiente') return 'pendiente';
+  if (f.estado === 'pendiente') return f.sinEscritura && f.historial?.at(-1)?.resultado === 'sin_escritura' ? '⚠ sin herramientas de escritura · se repite con otro modelo' : 'pendiente';
   if (f.estado === 'por_verificar') return '⏳ el pipeline verifica';
   const pre = f.estado === 'ok' ? '✓' : f.estado === 'fallo' ? '✗' : '⚠';
   let extra = '';
@@ -504,7 +504,7 @@ function lineaEvento(ev) {
       color = ev.tipoResultado === 'failure' ? '#f59e0b' : '#475569'; titulo = `🔧 ${ev.herramienta}${ev.agente ? ` · ${ev.agente}` : ''}`; det = resumenArgs(ev); break;
     case 'postToolUseFailure': color = '#f59e0b'; titulo = `⚠ ${ev.herramienta} falló`; det = `${resumenArgs(ev)}\n${ev.resultado ?? ''}`; break;
     case 'subagentStart': color = '#38bdf8'; titulo = `🤖 Subagente ${ev.agente} inicia${ev.fase ? ` (${ev.fase})` : ''}`; break;
-    case 'subagentStop': color = ev.decision === 'fallo' ? '#ef4444' : ev.decision === 'block' ? '#f59e0b' : '#22c55e'; titulo = `🤖 ${ev.agente} termina${ev.fase ? ` ${ev.fase}: ${ev.decision ?? ''}` : ''}`; det = ev.motivo ?? (ev.resultado ?? '').slice(0, 400); break;
+    case 'subagentStop': color = ev.decision === 'fallo' ? '#ef4444' : ['block', 'sin-escritura'].includes(ev.decision) ? '#f59e0b' : '#22c55e'; titulo = `🤖 ${ev.agente} termina${ev.fase ? ` ${ev.fase}: ${ev.decision === 'sin-escritura' ? 'sin herramientas de escritura' : ev.decision ?? ''}` : ''}`; det = ev.motivo ?? (ev.resultado ?? '').slice(0, 400); break;
     case 'agentStop': color = '#22c55e'; titulo = '■ Turno del agente terminado'; break;
     case 'errorOccurred': color = '#ef4444'; titulo = '❌ Error'; det = ev.resultado ?? ''; break;
     case 'sessionEnd': color = '#a78bfa'; titulo = `Fin de sesión ${ev.motivoFin ?? ''}`; break;
@@ -728,6 +728,9 @@ function cambios(antes, d) {
     if (f.estado === 'ok') lista.push(['ok', `${nombre}: terminó bien`, `${f.agenteReal || f.agente} · ${titulo}`]);
     if (f.estado === 'fallo') lista.push(['fallo', `${nombre}: falló`, f.motivo || f.ultimoFallo || titulo]);
     if (f.estado === 'en_curso' && a !== 'en_curso') lista.push(['ok', `${nombre}: empezó`, `${f.agenteReal || f.agente} trabaja en ${titulo}`]);
+    if (f.estado === 'pendiente' && a === 'en_curso' && f.historial?.at(-1)?.resultado === 'sin_escritura') {
+      lista.push(['atencion', `${nombre}: el agente no pudo escribir`, `${f.motivo}. No es un fallo del código: el modelo del subagente no le dio herramientas de edición. Fija un modelo Claude (/model o /subagents) si se repite.`]);
+    }
   }
   if (antes.estado !== e.estado) {
     if (e.estado === 'esperando_aprobacion') lista.push(['atencion', 'El chat espera que apruebes el plan', `${titulo}. Revisa el plan aquí y responde en Copilot.`]);
