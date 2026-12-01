@@ -14,7 +14,7 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 | Paso | Qué | Estado |
 |---|---|---|
 | r1 | Quitar F1/F2, fases a pedido, aprobación del plan en el chat | ✅ |
-| r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | |
+| r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | ✅ tonos distintos (atención, ok, fallo, fin), aviso visible con el texto, notificación del sistema si la pestaña está oculta, contador en el título y banner para activar el audio |
 | r3 | Hook `notification`: «🔐 La terminal pide permiso: …» en el dashboard con sonido | |
 | r4 | Plan en lenguaje natural: explicación, riesgos con porqué/impacto/mitigación, pestaña «Resumen», diagrama de flujo por capas | |
 | r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | |

@@ -107,3 +107,9 @@ h5{margin:14px 0 6px;font-size:12.5px;color:#cbd5e1;text-transform:uppercase;let
 .bb .op{display:flex;flex-wrap:wrap;gap:4px;margin-top:3px}
 .bb .op span{background:#1e293b;border:1px solid #334155;border-radius:10px;padding:1px 8px;font-size:11.5px;color:#cbd5e1}
 .bb .dt{margin-top:4px}.bb .dt th{width:38%;color:#86efac;font-weight:600}
+.banner-sonido{position:sticky;top:0;z-index:20;background:#78350f;color:#fef3c7;text-align:center;padding:7px 10px;font-size:13px;cursor:pointer}
+.avisos{position:fixed;right:16px;bottom:16px;z-index:30;display:flex;flex-direction:column;gap:8px;max-width:380px}
+.toast{background:#0f172a;border:1px solid #334155;border-left:5px solid #38bdf8;border-radius:9px;padding:10px 13px;font-size:13px;box-shadow:0 8px 24px rgba(0,0,0,.45);cursor:pointer;animation:entra .25s ease-out}
+.toast div{color:#cbd5e1;margin-top:3px;font-size:12.5px}
+.toast.atencion{border-left-color:#f59e0b;background:#2a1f0b}.toast.ok{border-left-color:#22c55e}.toast.fallo{border-left-color:#ef4444;background:#2a0f12}.toast.fin{border-left-color:#a78bfa}
+@keyframes entra{from{transform:translateY(12px);opacity:0}to{transform:none;opacity:1}}

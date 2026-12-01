@@ -172,7 +172,7 @@ function guardarConsumo(estado) {
   } catch { /* opcional */ }
 }
 
-// ---- Control desde el dashboard: retener al agente (pausa o aprobación del plan) ----
+// ---- Pausa heredada (corridas pausadas antes del reajuste): retener al agente hasta que se reanude ----
 
 const dormir = (ms) => new Promise((r) => setTimeout(r, ms));
 // Copilot CLI (eventos camelCase) espera el hook hasta su timeoutSec; en otros clientes no se sabe, así que se espera poco.
@@ -237,7 +237,7 @@ function entregarInstrucciones(evento, p, ctx, salida) {
   const paraOrquestador = agente === 'orquestador'
     ? ' Si hay una fase en curso o pendiente, el pipeline se la pasa al agente de esa fase; si cambia lo que ya se hizo, vuelve a delegar la fase que corresponda con esta indicación.'
     : ' Aplícala desde ya en lo que estás haciendo.';
-  return agregarContexto(evento, salida, `[pipeline-de-desarrollo] Instrucción del usuario desde el dashboard (manda sobre el plan si choca):${paraOrquestador}\n${lista.map((i) => `- ${i.texto}`).join('\n')}`);
+  return agregarContexto(evento, salida, `[pipeline-de-desarrollo] Instrucción del usuario (manda sobre el plan si choca):${paraOrquestador}\n${lista.map((i) => `- ${i.texto}`).join('\n')}`);
 }
 
 function preToolUse(p, ctx) {
