@@ -687,6 +687,31 @@ function pitar(tipo = 'atencion') {
 
 const audioBloqueado = () => vista.sonido && (!audio || audio.state !== 'running');
 
+// Lo que necesita al usuario (atención, fallo) suena en bucle hasta 30 s o hasta que haga clic o pulse una tecla.
+const DURACION_ALARMA = 30000;
+const PAUSA_ALARMA = 2000;
+let alarma = null;
+
+function callar() {
+  if (!alarma) return;
+  clearInterval(alarma.repetir);
+  clearTimeout(alarma.fin);
+  alarma = null;
+  document.querySelectorAll('.toast .silenciar').forEach((b) => b.remove());
+}
+
+function sonarAlarma(tipo) {
+  callar();
+  pitar(tipo);
+  alarma = {
+    repetir: setInterval(() => (vista.sonido ? pitar(tipo) : callar()), PAUSA_ALARMA),
+    fin: setTimeout(callar, DURACION_ALARMA),
+  };
+}
+
+addEventListener('pointerdown', (ev) => { if (!ev.target.closest?.('#activar-sonido')) callar(); }, true);
+addEventListener('keydown', callar, true);
+
 function bannerSonido() {
   const b = $('#activar-sonido');
   if (b) b.hidden = !audioBloqueado();
@@ -705,12 +730,13 @@ function notificar(tipo, titulo, texto) {
   if (caja) {
     const n = document.createElement('div');
     n.className = `toast ${tipo}`;
-    n.innerHTML = `<b>${ICONO[tipo] ?? ''} ${esc(titulo)}</b>${texto ? `<div>${esc(texto)}</div>` : ''}`;
+    const insiste = ['atencion', 'fallo'].includes(tipo) && vista.sonido;
+    n.innerHTML = `<b>${ICONO[tipo] ?? ''} ${esc(titulo)}</b>${texto ? `<div>${esc(texto)}</div>` : ''}${insiste ? '<button class="silenciar" type="button">🔕 Silenciar</button>' : ''}`;
     n.onclick = () => n.remove();
     caja.prepend(n);
     setTimeout(() => n.remove(), tipo === 'atencion' ? 60000 : 15000);
   }
-  if (vista.sonido) pitar(tipo);
+  if (vista.sonido) (['atencion', 'fallo'].includes(tipo) ? sonarAlarma : pitar)(tipo);
   if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
     new Notification(`pipeline-de-desarrollo · ${titulo}`, { body: texto ?? '', tag: `${tipo}:${titulo}` });
   }
