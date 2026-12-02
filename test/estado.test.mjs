@@ -1,8 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { agregarFases, crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
+import { agregarFases, ajustar, sesionesDe, sumarSesion, crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
 import { FASES } from '../lib/fases.mjs';
+import { instrucciones } from '../lib/instrucciones.mjs';
 
 const proyecto = path.resolve('/tmp/proy');
 
@@ -141,4 +142,35 @@ test('agregar fases a una corrida lista para cierre conserva lo hecho y bloquea 
   e.fases.F9.estado = 'omitida';
   e.pr = { url: 'https://dev.azure.com/pr/1' };
   assert.match(agregarFases(e, [f9]).errores[0], /PR/);
+});
+test('un ajuste sigue en la misma corrida: repite implementación y lo que sigue con reintentos completos', () => {
+  const e = corrida('autonomo');
+  for (const id of ['F3', 'F5', 'F6']) { iniciarFase(e, id, `ag-${id}`); cerrarFase(e, id, {}, ok); }
+  e.aceptacion = { aceptada: true, fecha: 'x' };
+  e.estado = 'cerrada';
+  assert.match(ajustar(e, '  ').errores[0], /falta el ajuste/);
+  const r = ajustar(e, 'valida también la placa vencida');
+  assert.deepEqual(r.errores, []);
+  assert.deepEqual(r.ajuste.fases, ['F5', 'F6']);
+  assert.equal(r.ajuste.aceptacionAnterior.aceptada, true);
+  assert.equal(e.aceptacion, undefined);
+  assert.equal(e.estado, 'en_curso');
+  assert.equal(e.fases.F3.estado, 'ok');
+  assert.equal(e.fases.F5.estado, 'pendiente');
+  assert.equal(e.fases.F5.extra, 1);
+  assert.ok(puedeIniciar(e, 'F5', 'ag-F5').ok);
+  assert.match(siguiente(e), /F5/);
+  assert.match(instrucciones('F5', e), /valida también la placa vencida/);
+  assert.equal(ajustar(e, 'otro', { replanear: true }).ajuste.desde, 'F3');
+  assert.equal(e.fases.F3.estado, 'pendiente');
+  e.pr = { url: 'https://dev.azure.com/pr/1' };
+  assert.match(ajustar(e, 'más').errores[0], /PR/);
+});
+
+test('una corrida conserva todas las sesiones de chat en las que siguió', () => {
+  const e = corrida();
+  assert.equal(sumarSesion(e, 's1'), false);
+  assert.equal(sumarSesion(e, 's2'), true);
+  assert.equal(sumarSesion(e, 's2'), false);
+  assert.deepEqual(sesionesDe(e), ['s1', 's2']);
 });

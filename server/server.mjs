@@ -3,7 +3,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { PUERTO, RAIZ, archivoCorridas, archivoEstado, dirCorrida, dirDatos, dirEventos, leerJson } from '../lib/rutas.mjs';
 import { IDS_HISTORICOS as IDS } from '../lib/fases.mjs';
-import { activa, aprobar, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
+import { activa, aprobar, sesionesDe, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
 import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { conversacion, desdeConversacion, mensajesCopilot } from '../lib/conversacion.mjs';
@@ -23,6 +23,10 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; cha
 const clientes = new Set();
 let vigia = null;
 let ultimaActividad = Date.now();
+
+const porFecha = (a, b) => String(a.t).localeCompare(String(b.t));
+// Eventos de todas las sesiones de la corrida (una corrida puede seguir en otro chat tras un ajuste).
+const eventosDe = (e, desde) => sesionesDe(e).flatMap((s) => leerSesion(s, desde)).sort(porFecha);
 
 function responder(res, codigo, datos, tipo = 'application/json; charset=utf-8') {
   res.writeHead(codigo, { 'content-type': tipo, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
@@ -137,12 +141,12 @@ function detalleCorrida(runId) {
     const r = leerTexto(path.join(dir, `${id}.respuesta.md`));
     if (r !== null) respuestas[id] = r;
   }
-  const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+  const eventos = eventosDe(e, e.creada);
   let conv = null;
   try {
     const desde = desdeConversacion(e);
-    const amplios = e.sessionId ? leerSesion(e.sessionId, desde) : [];
-    conv = conversacion(e, amplios, mensajesCopilot(e.sessionId).filter((m) => !desde || m.t >= desde));
+    const amplios = eventosDe(e, desde);
+    conv = conversacion(e, amplios, sesionesDe(e).flatMap((s) => mensajesCopilot(s)).filter((m) => !desde || m.t >= desde).sort(porFecha));
   } catch { /* registro ilegible: la corrida se muestra sin conversación */ }
   let consumo = null;
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
@@ -300,7 +304,7 @@ async function manejar(req, res) {
   if (m && (req.method === 'GET' || req.method === 'POST')) {
     const e = buscarCorrida(m[1]);
     if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
-    const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+    const eventos = eventosDe(e, e.creada);
     if (req.method === 'GET') return responder(res, 200, { ...(await prepararPr(e, eventos)), enCurso: creandoPr.has(e.runId) });
     if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
     if (creandoPr.has(e.runId)) return responder(res, 409, { error: 'ya se está creando el PR de esta corrida' });

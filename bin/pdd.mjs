@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
-import { activa, agregarFases, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
+import { activa, agregarFases, ajustar, aprobar, sumarSesion, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
@@ -101,6 +101,19 @@ async function iniciar(o) {
     cfg.avisos.push(...sel.avisos);
   }
   const previa = cargarActual(proyecto);
+  const otroItem = o.item !== undefined && String(o.item).replace(/\D/g, '') !== String(previa?.item?.id ?? '');
+  // Una corrida sin PR sigue abierta aunque se haya escrito el resumen: los ajustes van en ella, no en otra.
+  const abierta = previa && previa.estado !== 'interrumpida' && !previa.pr?.url;
+  if (abierta && !o.nueva && !o.continuar && !(otroItem && previa?.item?.id)) {
+    console.log([
+      `Ya hay una corrida en este proyecto: ${previa.runId} · ${previa.requerimiento || '(sin título)'} · ${previa.estado}. No inicié otra.`,
+      '- Si el usuario pide un cambio, corrección o ajuste sobre ese trabajo: pdd ajustar --pedido "<el ajuste en sus palabras>" (agrega --replanear si cambia el diseño). Sigue en la misma corrida y el dashboard conserva todo.',
+      '- Si pide sumar fases (p. ej. pruebas manuales): pdd agregar --fases <claves>.',
+      '- Solo si el usuario pidió explícitamente otro requerimiento o una corrida nueva: repite pdd iniciar con --nueva (la actual queda interrumpida).',
+    ].join('\n'));
+    process.exitCode = 2;
+    return;
+  }
   if (activa(previa) && !o.continuar) {
     previa.estado = 'interrumpida';
     previa.motivo = 'se inició una corrida nueva';
@@ -181,6 +194,7 @@ async function agregarCmd(o) {
     guardar(actual);
     registrarCorrida({ runId: actual.runId, proyecto, estado: actual.estado, actualizada: actual.actualizada });
   }
+  sumarSesion(e, process.env.COPILOT_AGENT_SESSION_ID || o.sesion || null);
   guardar(e);
   registrarCorrida({ runId: e.runId, proyecto, estado: e.estado, actualizada: e.actualizada });
   await servidorArriba();
@@ -189,6 +203,40 @@ async function agregarCmd(o) {
     `Corrida ${e.runId} (${e.requerimiento || 'sin título'}): agregué ${r.agregadas.map((id) => `${id} · ${FASES.find((d) => d.id === id).nombre} (${e.fases[id].agente})`).join(', ')}.`,
     'Lo que ya pasó se conserva. El PR queda bloqueado hasta que pasen las fases agregadas.',
     ...(e.aceptacion ? ['La aceptación que ya registró el usuario se conserva; puede registrarla de nuevo en el dashboard con la evidencia nueva.'] : []),
+    `Dashboard: ${url(e.runId)}`,
+    '',
+    `Marcador: cada delegación debe empezar con ${marcador(e.runId, 'FX')} (FX = fase) y usar mode "sync".`,
+    siguiente(e),
+  ].join('\n'));
+}
+
+async function ajustarCmd(o) {
+  const pedido = typeof o.pedido === 'string' ? o.pedido : o._.slice(1).join(' ');
+  const e = cargar(o);
+  if (!e) return;
+  const r = ajustar(e, pedido, { replanear: Boolean(o.replanear) });
+  if (r.errores.length) {
+    console.log(`No pude registrar el ajuste en la corrida ${e.runId}:\n- ${r.errores.join('\n- ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  sumarSesion(e, process.env.COPILOT_AGENT_SESSION_ID || o.sesion || null);
+  const actual = cargarActual(e.proyecto);
+  if (actual && actual.runId !== e.runId && activa(actual)) {
+    actual.estado = 'interrumpida';
+    actual.motivo = `se retomó la corrida ${e.runId}`;
+    guardar(actual);
+    registrarCorrida({ runId: actual.runId, proyecto: e.proyecto, estado: actual.estado, actualizada: actual.actualizada });
+  }
+  guardar(e);
+  registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, sessionId: e.sessionId, actualizada: e.actualizada });
+  await servidorArriba();
+  await enviar({ evento: 'ajusteSolicitado', t: r.ajuste.fecha, sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, n: r.ajuste.n, texto: r.ajuste.texto, fases: r.ajuste.fases });
+  const nombres = r.ajuste.fases.map((id) => FASES.find((d) => d.id === id).nombre).join(' → ');
+  console.log([
+    `Ajuste ${r.ajuste.n} registrado en la corrida ${e.runId} (${e.requerimiento || 'sin título'}). Se repiten: ${nombres}.`,
+    'Lo anterior queda en el historial del dashboard; el pipeline le pasa el ajuste a cada fase.',
+    ...(r.ajuste.aceptacionAnterior ? ['La aceptación funcional anterior ya no vale: el usuario la registra de nuevo al final.'] : []),
     `Dashboard: ${url(e.runId)}`,
     '',
     `Marcador: cada delegación debe empezar con ${marcador(e.runId, 'FX')} (FX = fase) y usar mode "sync".`,
@@ -806,9 +854,10 @@ async function escrituraCmd(o) {
 }
 
 const AYUDA = `pdd <comando>
-  iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; sin --fases van todas) (--item lee el work item de Azure DevOps)
+  iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github] [--nueva]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; sin --fases van todas) (--item lee el work item de Azure DevOps; si hay una corrida abierta sin PR no inicia otra salvo con --nueva)
   estado [--json]          fases y resultado de la corrida actual
   agregar --fases <claves> [--corrida <id>]   suma fases a la corrida (p. ej. pruebas-manuales) sin perder lo hecho
+  ajustar --pedido "..." [--replanear]        cambio pedido sobre lo ya hecho: repite implementación (o plan) y lo que sigue, en la misma corrida
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
@@ -827,7 +876,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, agregar: agregarCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

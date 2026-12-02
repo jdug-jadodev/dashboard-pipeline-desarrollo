@@ -28,6 +28,7 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 2. En el proyecto: `pdd pruebas init` y llenar `.pipeline-de-desarrollo/.env`, `datos.yml` (tablas/columnas que puede leer) y `datos-prueba.yml` (placas, usuarios…).
 3. `pdd navegador` abre Edge/Chrome/Brave con perfil propio: inicias sesión tú; el agente nunca ve credenciales.
 4. Pedirle al orquestador «pruebas manuales» (o se agrega sola tras implementar si existe el `.env`). Para sumarlas a una corrida que ya pasó todo: «súmale las pruebas manuales a la corrida» → `pdd agregar --fases pruebas-manuales` (conserva lo hecho y la aceptación; el PR espera a F9).
+5. Ajustes antes del PR (p. ej. un cambio que pidieron antes de probar): «ajusta X en esta misma corrida» → `pdd ajustar --pedido "..."` (`--replanear` si cambia el diseño). Repite implementación y lo que sigue en la MISMA corrida; el dashboard conserva todo (pestaña Implementación y línea de tiempo muestran cada ajuste) y la aceptación se registra de nuevo. `pdd iniciar` ya no abre otra corrida si hay una sin PR, salvo con `--nueva`. Si el ajuste se pide en otro chat, la corrida suma esa sesión y el dashboard junta los eventos de ambas.
 5. Evidencia en la pestaña «Pruebas manuales» (capturas, peticiones, consultas, veredicto por criterio) y como sugerencia en «Aceptación y PR». El PR no sale si F9 no pasó.
 
 Objetivo: que un agente pruebe cada criterio de aceptación **como lo haría una persona** (llamando al backend y usando

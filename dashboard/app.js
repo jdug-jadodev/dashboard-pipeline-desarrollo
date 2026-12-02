@@ -192,6 +192,7 @@ function chipsCorrida(d) {
     e.item?.id && `${e.item.tipo} ${e.item.id}`,
     e.rama && `🌿 ${e.rama}`,
     `⚑ ${txt}`,
+    e.ajustes?.length && `🔁 ${e.ajustes.length} ${e.ajustes.length === 1 ? 'ajuste' : 'ajustes'}`,
     `⏱ ${duracion(e.creada, fin)}`,
     d.consumo && `🪙 ${cred(d.consumo.total.creditos)} créditos`,
   ].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
@@ -337,7 +338,18 @@ function panePlan(e) {
 
 const texto = (x) => (typeof x === 'string' ? x : x?.descripcion ?? x?.texto ?? x?.motivo ?? JSON.stringify(x));
 
+// Ajustes que pidió el usuario sobre lo ya hecho: la corrida siguió, no se abrió otra.
+function ajustesHtml(e) {
+  if (!e.ajustes?.length) return '';
+  const filas = e.ajustes.map((a) => `<li><b>Ajuste ${a.n}</b> · ${esc(hora(a.fecha))} · repite desde ${esc(a.desde)}${a.aceptacionAnterior ? ' · invalidó la aceptación anterior' : ''}<div style="color:#cbd5e1;white-space:pre-wrap;margin:2px 0 6px">${esc(a.texto)}</div></li>`).join('');
+  return `<div class="aviso info">🔁 <b>Ajustes pedidos en esta corrida</b><ul style="margin:6px 0 0 18px">${filas}</ul></div>`;
+}
+
 function paneImpl(e) {
+  return ajustesHtml(e) + paneImplBase(e);
+}
+
+function paneImplBase(e) {
   const f5 = e.contratos?.F5?.data;
   const f3 = e.contratos?.F3?.data;
   if (!f5) return nada(e.fases.F5?.estado === 'en_curso' ? 'El agente está implementando…' : 'La implementación (F5) todavía no tiene resultado.');
@@ -889,6 +901,7 @@ function lineaEvento(ev) {
     case 'sessionStart': color = '#a78bfa'; titulo = 'Inicio de sesión'; det = ev.prompt ?? ''; break;
     case 'userPromptSubmitted': color = '#a78bfa'; titulo = ev.padre ? `📨 Instrucciones a ${ev.agente ?? 'subagente'}` : '👤 Prompt del usuario'; det = ev.prompt ?? ''; break;
     case 'corridaIniciada': color = '#38bdf8'; titulo = `▶ Corrida ${ev.corrida} iniciada`; break;
+    case 'ajusteSolicitado': color = '#f59e0b'; titulo = `🔁 Ajuste ${ev.n ?? ''}: ${ev.texto ?? ''}`; break;
     case 'fasesAgregadas': color = '#38bdf8'; titulo = `➕ Fases agregadas a la corrida: ${(ev.fases ?? []).join(', ')}`; break;
     case 'verificacionIniciada': color = '#38bdf8'; titulo = `🛠 El pipeline verifica ${ev.fase}`; det = ev.comando ?? ''; break;
     case 'verificacion': color = ev.decision === 'ok' ? '#22c55e' : ev.decision === 'entorno' ? '#f59e0b' : '#ef4444'; titulo = `${ev.decision === 'ok' ? '✔' : ev.decision === 'entorno' ? '⚠' : '✗'} Verificación ${ev.fase}: ${ev.motivo ?? ''}`; det = [ev.comando, ev.resultado].filter(Boolean).join('\n'); break;

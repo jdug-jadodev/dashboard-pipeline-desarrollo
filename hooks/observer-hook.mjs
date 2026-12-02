@@ -12,7 +12,7 @@ import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
   RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, cerrarSinEscritura, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
-  iniciarFase, marcador, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, rechazarPlan, retomarFase, rutaTraza, siguiente,
+  iniciarFase, marcador, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, rechazarPlan, retomarFase, rutaTraza, sesionesDe, siguiente, sumarSesion,
 } from '../lib/estado.mjs';
 import { leerSesion, normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
 import { conversacion, conversacionMarkdown, desdeConversacion } from '../lib/conversacion.mjs';
@@ -78,7 +78,7 @@ function negar(evento, motivo) {
 function gobierna(estado, ctx) {
   if (!activa(estado)) return false;
   if (estado.sessionId) {
-    const conocidas = new Set([estado.sessionId, ...(estado.subagentes ?? [])]);
+    const conocidas = new Set([...sesionesDe(estado), ...(estado.subagentes ?? [])]);
     return [ctx.sesion, ctx.padre].some((id) => id && conocidas.has(id));
   }
   return Date.now() - Date.parse(estado.creada) < VENTANA_SIN_SESION;
@@ -144,7 +144,8 @@ function seccionVerificacion(f, contrato) {
 function conversacionDeFase(estado, faseId) {
   try {
     if (!estado.sessionId) return '';
-    const { items } = conversacion(estado, leerSesion(estado.sessionId, desdeConversacion(estado)));
+    const desde = desdeConversacion(estado);
+    const { items } = conversacion(estado, sesionesDe(estado).flatMap((s) => leerSesion(s, desde)).sort((a, b) => String(a.t).localeCompare(String(b.t))));
     return conversacionMarkdown(items.filter((x) => x.fase === faseId && !x.entreFases));
   } catch {
     return '';
@@ -326,7 +327,7 @@ function preToolUse(p, ctx) {
       return negar('preToolUse', `${r.motivo}. ${siguiente(estado)}`);
     }
     iniciarFase(estado, faseId, agente);
-    if (!estado.sessionId && ctx.sesion) estado.sessionId = ctx.sesion;
+    if (ctx.sesion && !ctx.padre) sumarSesion(estado, ctx.sesion);
     if (estado.fases[faseId].sinShell && ['F5', 'F6'].includes(faseId)) {
       try {
         const creadas = prepararCarpetas(estado);
@@ -447,7 +448,7 @@ function subagentStop(p, ctx) {
 function entregarAviso(evento, p, ctx, salida) {
   const estado = ctx.estado;
   if (!estado?.avisoOrquestador || ctx.padre) return salida;
-  if (estado.sessionId && ctx.sesion !== estado.sessionId) return salida;
+  if (estado.sessionId && !sesionesDe(estado).includes(ctx.sesion)) return salida;
   const { texto } = estado.avisoOrquestador;
   estado.avisoOrquestador = null;
   guardar(estado);
@@ -543,7 +544,7 @@ function userPromptSubmitted(p, ctx) {
 
 function sessionEnd(p, ctx) {
   const estado = ctx.estado;
-  if (activa(estado) && estado.sessionId === ctx.sesion) {
+  if (activa(estado) && sesionesDe(estado).includes(ctx.sesion)) {
     estado.sesionFin = new Date().toISOString();
     guardar(estado);
     ctx.extra.corrida = estado.runId;
