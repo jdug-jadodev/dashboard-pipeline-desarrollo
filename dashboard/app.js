@@ -10,7 +10,7 @@ const ESTADOS = {
 };
 const FASE_ESTADO = { ok: '✓', fallo: '✗', en_curso: 'en curso', pendiente: 'pendiente', omitida: 'omitida', requiere_input: '⚠ requiere input', por_verificar: '⏳ verificando' };
 
-const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', foto: null, esperas: [] };
+const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', sonidoServidor: false, foto: null, esperas: [] };
 const $ = (s) => document.querySelector(s);
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -693,6 +693,7 @@ const PAUSA_ALARMA = 2000;
 let alarma = null;
 
 function callar() {
+  if (vista.esperas.length && vista.sonidoServidor) fetch('/api/alarma/callar', { method: 'POST', headers: { 'x-pdd': '1' } }).catch(() => {});
   if (!alarma) return;
   clearInterval(alarma.repetir);
   clearTimeout(alarma.fin);
@@ -725,7 +726,7 @@ function activarSonido() {
 
 const ICONO = { atencion: '🔔', ok: '✅', fallo: '❌', fin: '🏁' };
 
-function notificar(tipo, titulo, texto) {
+function notificar(tipo, titulo, texto, { mudo = false } = {}) {
   const caja = $('#avisos');
   if (caja) {
     const n = document.createElement('div');
@@ -736,7 +737,7 @@ function notificar(tipo, titulo, texto) {
     caja.prepend(n);
     setTimeout(() => n.remove(), tipo === 'atencion' ? 60000 : 15000);
   }
-  if (vista.sonido) (['atencion', 'fallo'].includes(tipo) ? sonarAlarma : pitar)(tipo);
+  if (vista.sonido && !mudo) (['atencion', 'fallo'].includes(tipo) ? sonarAlarma : pitar)(tipo);
   if (document.hidden && 'Notification' in window && Notification.permission === 'granted') {
     new Notification(`pipeline-de-desarrollo · ${titulo}`, { body: texto ?? '', tag: `${tipo}:${titulo}` });
   }
@@ -821,7 +822,8 @@ function actualizarEsperas(lista, avisar = true) {
   const nuevas = vista.esperas.filter((x) => !antes.has(x.id));
   if (avisar && nuevas.length) {
     const x = nuevas.at(-1);
-    notificar('atencion', x.titulo, [x.porque, x.detalle].filter(Boolean).join(' — '));
+    // El servidor ya suena por su cuenta (no depende de que esta pestaña esté visible ni de un clic previo).
+    notificar('atencion', x.titulo, [x.porque, x.detalle].filter(Boolean).join(' — '), { mudo: vista.sonidoServidor });
   }
   if (!vista.esperas.length && antes.size) callar();
   pintarEsperas();
@@ -867,7 +869,10 @@ function vivo() {
   fuente.onerror = () => { $('#conexion').style.background = '#ef4444'; };
   fuente.addEventListener('evento', refrescar);
   fuente.addEventListener('esperas', (ev) => actualizarEsperas(JSON.parse(ev.data)));
-  fuente.addEventListener('open', () => api('/api/esperas').then((l) => actualizarEsperas(l, false)).catch(() => {}));
+  fuente.addEventListener('open', () => {
+    api('/api/esperas').then((l) => actualizarEsperas(l, false)).catch(() => {});
+    api('/api/preferencias').then((p) => { vista.sonidoServidor = Boolean(p.sonidoServidor); }).catch(() => {});
+  });
 }
 
 document.addEventListener('click', async (ev) => {
@@ -883,6 +888,8 @@ document.addEventListener('click', async (ev) => {
     vista.sonido = !vista.sonido;
     localStorage.setItem('pdd-sonido', vista.sonido ? '1' : '0');
     if (vista.sonido) pitar('ok');
+    fetch('/api/preferencias', { method: 'POST', headers: { 'x-pdd': '1', 'content-type': 'application/json' }, body: JSON.stringify({ sonidoServidor: vista.sonido }) })
+      .then((r) => r.json()).then((p) => { vista.sonidoServidor = Boolean(p.sonidoServidor); }).catch(() => {});
     bannerSonido();
     render();
   } else t.classList.toggle('abre');

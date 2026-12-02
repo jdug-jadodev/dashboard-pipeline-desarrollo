@@ -10,8 +10,10 @@ import { conversacion, desdeConversacion, mensajesCopilot } from '../lib/convers
 import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permitirEscritura, reanudar, revocarEscritura } from '../lib/control.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearVigia } from '../lib/esperas.mjs';
+import { crearAlarma, guardarPreferencias, preferencias } from '../lib/alarma.mjs';
 
 const creandoPr = new Set();
+const alarma = crearAlarma();
 
 const DIR_DASHBOARD = path.join(RAIZ, 'dashboard');
 const INACTIVIDAD = Number(process.env.PDD_INACTIVIDAD_MIN || 480) * 60000;
@@ -219,6 +221,17 @@ async function manejar(req, res) {
   if (req.method === 'GET' && ruta === '/api/corridas') return responder(res, 200, corridas());
   if (req.method === 'GET' && ruta === '/api/sesiones') return responder(res, 200, sesiones());
   if (req.method === 'GET' && ruta === '/api/esperas') return responder(res, 200, vigia?.esperas() ?? []);
+  if (ruta === '/api/preferencias' && req.method === 'GET') return responder(res, 200, preferencias());
+  if (req.method === 'POST' && (ruta === '/api/preferencias' || ruta === '/api/alarma/callar')) {
+    if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
+    if (ruta === '/api/alarma/callar') {
+      alarma.callar();
+      return responder(res, 200, { ok: true });
+    }
+    const p = guardarPreferencias(json((await cuerpo(req, 4096)).toString('utf8')) ?? {});
+    if (!p.sonidoServidor) alarma.callar();
+    return responder(res, 200, p);
+  }
 
   let m = ruta.match(/^\/api\/sesiones\/([\w.-]+)\/eventos$/);
   if (req.method === 'GET' && m) return responder(res, 200, leerSesion(m[1]));
@@ -271,7 +284,18 @@ async function manejar(req, res) {
 }
 
 export function crearServidor({ vigiaEsperas = false } = {}) {
-  if (vigiaEsperas && !vigia) vigia = crearVigia({ alCambiar: (lista) => emitir('esperas', lista) });
+  if (vigiaEsperas && !vigia) {
+    let conocidas = new Set();
+    vigia = crearVigia({
+      alCambiar: (lista) => {
+        const ids = new Set(lista.map((x) => x.id));
+        if (!ids.size) alarma.callar();
+        else if ([...ids].some((id) => !conocidas.has(id))) alarma.sonar();
+        conocidas = ids;
+        emitir('esperas', lista);
+      },
+    });
+  }
   return http.createServer((req, res) => {
     manejar(req, res).catch((e) => {
       if (!res.headersSent) responder(res, 400, { error: String(e.message ?? e) });

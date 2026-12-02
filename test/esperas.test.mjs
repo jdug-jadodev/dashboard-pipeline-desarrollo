@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { crearVigia } from '../lib/esperas.mjs';
+import { crearAlarma, guardarPreferencias, preferencias } from '../lib/alarma.mjs';
 
 test('el vigía detecta permisos y preguntas pendientes de la terminal y los quita al responder', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-esperas-'));
@@ -52,5 +53,35 @@ test('el vigía detecta permisos y preguntas pendientes de la terminal y los qui
   } finally {
     v.detener();
     fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('la alarma del servidor suena en bucle, se corta al responder y respeta la preferencia', () => {
+  const datos = fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-alarma-'));
+  const previo = process.env.PDD_HOME;
+  process.env.PDD_HOME = datos;
+  const lanzados = [];
+  const lanzar = (cmd, args) => {
+    const p = { cmd, args, muerto: false, kill() { this.muerto = true; }, on() {} };
+    lanzados.push(p);
+    return p;
+  };
+  try {
+    const a = crearAlarma({ lanzar, duracionMs: 30000 });
+    assert.equal(a.sonar(), true);
+    assert.equal(a.sonando(), true);
+    assert.match(lanzados[0].args.join(' '), /\b30\b/);
+    a.callar();
+    assert.equal(lanzados[0].muerto, true);
+    assert.equal(a.sonando(), false);
+
+    guardarPreferencias({ sonidoServidor: false });
+    assert.equal(a.sonar(), false);
+    assert.equal(lanzados.length, 1);
+    assert.equal(preferencias().sonidoServidor, false);
+  } finally {
+    if (previo === undefined) delete process.env.PDD_HOME;
+    else process.env.PDD_HOME = previo;
+    fs.rmSync(datos, { recursive: true, force: true });
   }
 });
