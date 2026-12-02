@@ -101,7 +101,9 @@ const cred = (n) => (n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 2 
 // ---------- estado de cada fase (va dentro de su pestaña, no en cuadros aparte) ----------
 
 const viva = (e, id) => e.fases?.[id] && !e.fases[id].noPedida && !(['F1', 'F2'].includes(id) && e.fases[id].estado === 'omitida');
-const checksEnRojo = (e, id) => (e.contratos?.[id]?.checks ?? []).some((k) => k.passed === false);
+// Si la fase se está repitiendo (ajuste o corridas unidas), se muestra el resultado anterior hasta que haya uno nuevo.
+const ct = (e, id) => e.contratos?.[id] ?? e.contratosPrevios?.[id];
+const checksEnRojo = (e, id) => (ct(e, id)?.checks ?? []).some((k) => k.passed === false);
 
 function iconoFase(e, id) {
   const f = e.fases?.[id];
@@ -126,7 +128,8 @@ function cabeceraFase(d, id) {
   const ic = iconoFase(e, id);
   const clase = ic === '⚠' ? 'aviso-fase' : f.estado;
   const texto = ic === '⚠' && f.estado === 'ok' ? 'Terminó con observaciones' : TEXTO_FASE[f.estado] ?? f.estado;
-  const extra = resultadoFase(id, f, e.contratos?.[id]).replace(/^[✓✗⚠]\s*/, '');
+  const previo = !e.contratos?.[id] && e.contratosPrevios?.[id]?.previo;
+  const extra = `${resultadoFase(id, f, ct(e, id)).replace(/^[✓✗⚠]\s*/, '')}${previo ? ` · resultado ${previo}` : ''}`;
   const cs = d.consumo?.fases?.[id];
   const datos = [
     `🤖 ${esc(f.agenteReal || f.agente || 'sin agente')}`,
@@ -149,10 +152,11 @@ const conFases = (d, ids, contenido) => {
 
 function aviso(d) {
   const e = d.estado;
+  if (e.unidaEn) return `<div class="aviso info">🔗 Esta corrida se unió a <a href="#corrida/${esc(e.unidaEn)}">${esc(e.unidaEn)}</a>, donde se ve todo el requerimiento.</div>`;
   const retenido = agenteRetenido(d);
   if (e.estado === 'esperando_aprobacion') {
     const seg = e.fases?.F4?.estado === 'ok' ? ' y Seguridad' : '';
-    return `<div class="aviso espera">✋ <b>El chat de Copilot espera que apruebes o rechaces el plan.</b> Responde allí; aquí puedes revisarlo con calma en las pestañas Plan de implementación${seg}. <button class="btn sec" data-tab="plan">Ver el plan</button></div>`;
+    return `<div class="aviso espera">✋ <b>El chat de Copilot espera que apruebes o rechaces el plan.</b> Responde allí o decide aquí; puedes revisarlo con calma en las pestañas Plan de implementación${seg}. <button class="btn ok" data-orden="aprobar">✓ Aprobar plan</button> <button class="btn mal" data-orden="rechazar">✗ Rechazar</button> <button class="btn sec" data-tab="plan">Ver el plan</button></div>`;
   }
   const preg = d.conversacion?.esperando;
   if (preg && !['detenida', 'cerrada', 'interrumpida'].includes(e.estado)) {
@@ -315,8 +319,8 @@ const accion = (a) => (/crear|add|nuev/i.test(a) ? 't-new' : /elim|del/i.test(a)
 const nada = (t) => `<div class="sutil">${esc(t)}</div>`;
 
 function panePlan(e) {
-  const f2 = e.contratos?.F2?.data;
-  const f3 = e.contratos?.F3?.data;
+  const f2 = ct(e, 'F2')?.data;
+  const f3 = ct(e, 'F3')?.data;
   let html = '';
   if (f3?.cambios?.length) {
     html += `<h5>Qué se va a tocar y por qué (${f3.cambios.length})</h5><table class="dt"><tr><th>Acción</th><th>Archivo / clase</th><th>Capa</th><th>Métodos</th><th>Por qué</th></tr>`;
@@ -340,6 +344,11 @@ const texto = (x) => (typeof x === 'string' ? x : x?.descripcion ?? x?.texto ?? 
 
 // Ajustes que pidió el usuario sobre lo ya hecho: la corrida siguió, no se abrió otra.
 function ajustesHtml(e) {
+  const unidas = e.unidas?.length ? `<div class="aviso info">🔗 <b>Esta corrida reúne ${e.unidas.length + 1} corridas del mismo requerimiento:</b> ${e.unidas.map((u) => `<a href="#corrida/${esc(u.runId)}">${esc(u.runId)}</a>`).join(' · ')} · ${esc(e.runId)} (actual)</div>` : '';
+  return unidas + ajustesLista(e);
+}
+
+function ajustesLista(e) {
   if (!e.ajustes?.length) return '';
   const filas = e.ajustes.map((a) => `<li><b>Ajuste ${a.n}</b> · ${esc(hora(a.fecha))} · repite desde ${esc(a.desde)}${a.aceptacionAnterior ? ' · invalidó la aceptación anterior' : ''}<div style="color:#cbd5e1;white-space:pre-wrap;margin:2px 0 6px">${esc(a.texto)}</div></li>`).join('');
   return `<div class="aviso info">🔁 <b>Ajustes pedidos en esta corrida</b><ul style="margin:6px 0 0 18px">${filas}</ul></div>`;
@@ -350,8 +359,8 @@ function paneImpl(e) {
 }
 
 function paneImplBase(e) {
-  const f5 = e.contratos?.F5?.data;
-  const f3 = e.contratos?.F3?.data;
+  const f5 = ct(e, 'F5')?.data;
+  const f3 = ct(e, 'F3')?.data;
   if (!f5) return nada(e.fases.F5?.estado === 'en_curso' ? 'El agente está implementando…' : 'La implementación (F5) todavía no tiene resultado.');
   let html = '';
   if (f5.compila != null || f5.verificadoPor) {
@@ -509,7 +518,7 @@ const prueba = (ref) => {
 
 // Criterio → pruebas → resultado real (JUnit). Antes de verificar solo hay lo que dijo el agente.
 function matrizCriterios(e) {
-  const lista = e.contratos?.F6?.data?.criteriosAceptacion;
+  const lista = ct(e, 'F6')?.data?.criteriosAceptacion;
   if (!lista?.length) {
     return e.item?.criterios
       ? '<h5>Criterios de aceptación</h5><div class="vacio-c">🔗 Esta corrida no trae la relación criterio → prueba. Aparece en las corridas nuevas: el agente de pruebas la entrega y el pipeline la cruza con el resultado real de JUnit.</div>'
@@ -542,8 +551,8 @@ function tablaHallazgos(lista, cols) {
 }
 
 function paneSeg(e) {
-  const f4 = e.contratos?.F4;
-  const f7 = e.contratos?.F7;
+  const f4 = ct(e, 'F4');
+  const f7 = ct(e, 'F7');
   let html = '<h5>F4 · Seguridad del plan (antes de implementar)</h5>';
   html += f4 ? `<div style="margin-bottom:6px">Veredicto ${tg(f4.veredicto ?? '—', f4.veredicto === 'GO' ? 't-ok' : 't-hi')} ${esc(f4.summary)}</div>${tablaHallazgos(f4.data?.riesgos, [['severidad', 'Severidad'], ['riesgo', 'Riesgo'], ['donde', 'Dónde'], ['cwe', 'CWE'], ['correccion', 'Corrección']])}` : nada(e.fases.F4?.estado === 'omitida' ? `Omitida: ${e.fases.F4.motivo}` : 'Todavía no se ejecuta.');
   html += '<h5>F7 · SAST sobre el código</h5>';
@@ -552,8 +561,8 @@ function paneSeg(e) {
 }
 
 function paneQa(e) {
-  const f6 = e.contratos?.F6?.data;
-  const est = e.contratos?.F3?.data?.coberturaEstimada;
+  const f6 = ct(e, 'F6')?.data;
+  const est = ct(e, 'F3')?.data?.coberturaEstimada;
   const min = e.coberturaMinima ?? f6?.coberturaEsperada ?? 80;
   if (!f6) return nada(e.fases.F6?.estado === 'en_curso' ? 'El agente de pruebas está trabajando…' : 'Las pruebas (F6) todavía no se ejecutan.');
   let html = '<div class="mets">';
@@ -644,7 +653,7 @@ function casoManual(e, c, registro) {
 function paneManual(d) {
   const e = d.estado;
   const f = e.fases.F9;
-  const c = e.contratos?.F9;
+  const c = ct(e, 'F9');
   const registro = d.manuales?.registro ?? [];
   const casos = c?.data?.casos ?? [];
   if (!c || f?.estado === 'en_curso') {
@@ -691,7 +700,7 @@ function porArchivo(lista) {
 }
 
 function paneCr(e) {
-  const f8 = e.contratos?.F8;
+  const f8 = ct(e, 'F8');
   const f = e.fases.F8;
   if (!f8) return nada(f?.estado === 'omitida' || f?.omitida ? `Code review omitido: ${f.motivo}` : f?.estado === 'en_curso' ? 'El revisor está revisando los cambios…' : 'El code review (F8) todavía no se ejecuta.');
   const lista = hallazgosCr(f8);
@@ -901,6 +910,7 @@ function lineaEvento(ev) {
     case 'sessionStart': color = '#a78bfa'; titulo = 'Inicio de sesión'; det = ev.prompt ?? ''; break;
     case 'userPromptSubmitted': color = '#a78bfa'; titulo = ev.padre ? `📨 Instrucciones a ${ev.agente ?? 'subagente'}` : '👤 Prompt del usuario'; det = ev.prompt ?? ''; break;
     case 'corridaIniciada': color = '#38bdf8'; titulo = `▶ Corrida ${ev.corrida} iniciada`; break;
+    case 'corridasUnidas': color = '#38bdf8'; titulo = `🔗 Corridas unidas en esta: ${(ev.unidas ?? []).join(', ')}`; break;
     case 'ajusteSolicitado': color = '#f59e0b'; titulo = `🔁 Ajuste ${ev.n ?? ''}: ${ev.texto ?? ''}`; break;
     case 'fasesAgregadas': color = '#38bdf8'; titulo = `➕ Fases agregadas a la corrida: ${(ev.fases ?? []).join(', ')}`; break;
     case 'verificacionIniciada': color = '#38bdf8'; titulo = `🛠 El pipeline verifica ${ev.fase}`; det = ev.comando ?? ''; break;
@@ -968,9 +978,9 @@ function paneArch(eventos) {
 // Resumen de la corrida en cifras, arriba del documento final.
 function resumenCorrida(d) {
   const e = d.estado;
-  const f6 = e.contratos?.F6?.data;
-  const f8 = e.contratos?.F8;
-  const f9 = e.contratos?.F9?.data?.casos;
+  const f6 = ct(e, 'F6')?.data;
+  const f8 = ct(e, 'F8');
+  const f9 = ct(e, 'F9')?.data?.casos;
   const corregir = hallazgosCr(f8).filter((x) => x.tipo === 'corregir').length;
   const fin = e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null);
   const [txt] = ESTADOS[e.estado] ?? [e.estado];
@@ -997,7 +1007,7 @@ function paneFin(d) {
 function paneFase(d, id) {
   const e = d.estado;
   const f = e.fases[id];
-  const c = e.contratos?.[id];
+  const c = ct(e, id);
   let html = '';
   if (f.motivo) html += `<div>Motivo del estado: ${esc(f.motivo)}</div>`;
   if (c) {
@@ -1284,10 +1294,32 @@ function refrescar() {
   }, 350);
 }
 
+async function decidirPlan(boton, runId, accion) {
+  const texto = accion === 'aprobar'
+    ? prompt('¿Aprobar el plan? Comentario para el agente (opcional):', '')
+    : prompt('¿Por qué rechazas el plan? El agente lo usa para rehacerlo:', '');
+  if (texto === null) return;
+  if (accion === 'rechazar' && !texto.trim()) { alert('Escribe por qué lo rechazas.'); return; }
+  boton.disabled = true;
+  try {
+    await api(`/api/corridas/${encodeURIComponent(runId)}/${accion}`, {
+      method: 'POST',
+      headers: { 'x-pdd': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ texto: texto.trim() }),
+    });
+    refrescar();
+  } catch (e) {
+    alert(`No se pudo ${accion}: ${e.message}`);
+    boton.disabled = false;
+  }
+}
+
 async function ordenar(boton) {
   const accion = boton.dataset.orden;
   const runId = vista.detalle?.estado?.runId;
-  if (!runId || accion !== 'detener') return;
+  if (!runId) return;
+  if (accion === 'aprobar' || accion === 'rechazar') return decidirPlan(boton, runId, accion);
+  if (accion !== 'detener') return;
   const nota = prompt('¿Detener la corrida? El agente no podrá editar, ejecutar ni delegar más. Motivo (opcional):', '');
   if (nota === null) return;
   boton.disabled = true;

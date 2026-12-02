@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { agregarFases, ajustar, sesionesDe, sumarSesion, crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
+import { agregarFases, ajustar, sesionesDe, sumarSesion, unirCorridas, crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
 import { FASES } from '../lib/fases.mjs';
 import { instrucciones } from '../lib/instrucciones.mjs';
 
@@ -173,4 +173,36 @@ test('una corrida conserva todas las sesiones de chat en las que siguió', () =>
   assert.equal(sumarSesion(e, 's2'), true);
   assert.equal(sumarSesion(e, 's2'), false);
   assert.deepEqual(sesionesDe(e), ['s1', 's2']);
+});
+
+test('el formulario de ask_user con solo el booleano aprueba o rechaza el plan', () => {
+  assert.equal(esAfirmativo('User responded: true'), true);
+  assert.equal(esNegativo('User responded: true'), false);
+  assert.equal(esAfirmativo('User responded: false'), false);
+  assert.equal(esNegativo('User responded: false'), true);
+});
+
+test('unir corridas del mismo requerimiento: la destino sigue y conserva lo anterior', () => {
+  const vieja = corrida('autonomo');
+  vieja.runId = 'r0'; vieja.creada = '2026-01-01T00:00:00Z'; vieja.item = { id: 99 };
+  for (const id of ['F3', 'F5', 'F6']) { iniciarFase(vieja, id, `ag-${id}`); cerrarFase(vieja, id, { data: { de: 'vieja' } }, ok); }
+  vieja.estado = 'cerrada';
+  const nueva = corrida('autonomo', ['F1', 'F2', 'F4', 'F7', 'F8', 'F9']);
+  nueva.runId = 'r1'; nueva.sessionId = 's2'; nueva.requerimiento = 'HT 99 ajuste: agrega el asesor';
+  iniciarFase(nueva, 'F3', 'ag-F3'); cerrarFase(nueva, 'F3', { data: { de: 'nueva' } }, ok);
+  const r = unirCorridas(nueva, [vieja]);
+  assert.deepEqual(r.errores, []);
+  assert.equal(vieja.unidaEn, 'r1');
+  assert.equal(nueva.requerimiento, 'HU');
+  assert.equal(nueva.item.id, 99);
+  assert.equal(nueva.creada, '2026-01-01T00:00:00Z');
+  assert.deepEqual(sesionesDe(nueva), ['s2', 's1']);
+  assert.equal(nueva.ajustes[0].texto, 'HT 99 ajuste: agrega el asesor');
+  assert.equal(nueva.contratos.F3.data.de, 'nueva');
+  assert.equal(nueva.contratos.F5, undefined);
+  assert.equal(nueva.contratosPrevios.F5.data.de, 'vieja');
+  assert.equal(nueva.fases.F5.historial[0].corrida, 'r0');
+  assert.equal(nueva.fases.F5.estado, 'pendiente');
+  assert.ok(puedeIniciar(nueva, 'F5', 'ag-F5').ok);
+  assert.match(unirCorridas(nueva, []).errores[0], /no hay corridas/);
 });

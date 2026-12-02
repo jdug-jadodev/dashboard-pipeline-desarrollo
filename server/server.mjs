@@ -65,6 +65,7 @@ function ordenar(e, accion, datos) {
       if (e.estado !== 'esperando_aprobacion') return { error: `la corrida no está esperando aprobación (está ${e.estado})` };
       if (accion === 'aprobar') {
         if (texto) agregarInstruccion(e, texto);
+        agregarInstruccion(e, `El usuario aprobó el plan desde el dashboard. ${siguiente({ ...e, estado: 'en_curso', aprobaciones: { ...e.aprobaciones, plan: { por: 'dashboard' } } })}`, 'pipeline');
         aprobar(e, 'dashboard', texto || 'aprobado desde el dashboard');
       } else {
         if (!texto) return { error: 'escribe por qué rechazas el plan: el agente lo usa para rehacerlo' };
@@ -115,6 +116,7 @@ function leerTexto(archivo) {
 
 function corridas() {
   return leerJson(archivoCorridas(), [])
+    .filter((c) => !c.unidaEn)
     .map((c) => {
       const e = c.proyecto ? leerJson(archivoEstado(c.proyecto, c.runId)) : null;
       if (!e) return { ...c, perdida: true };
@@ -137,9 +139,11 @@ function detalleCorrida(runId) {
   if (!e) return null;
   const dir = dirCorrida(e.proyecto, runId);
   const respuestas = {};
+  // Corridas unidas: si una fase no tiene respuesta propia, se muestra la última de las anteriores.
+  const dirs = [dir, ...(e.unidas ?? []).map((u) => dirCorrida(e.proyecto, u.runId)).reverse()];
   for (const id of IDS) {
-    const r = leerTexto(path.join(dir, `${id}.respuesta.md`));
-    if (r !== null) respuestas[id] = r;
+    const r = dirs.map((d) => leerTexto(path.join(d, `${id}.respuesta.md`))).find((x) => x !== null);
+    if (r != null) respuestas[id] = r;
   }
   const eventos = eventosDe(e, e.creada);
   let conv = null;

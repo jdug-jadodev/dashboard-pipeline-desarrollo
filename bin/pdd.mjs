@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
-import { activa, agregarFases, ajustar, aprobar, sumarSesion, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
+import { activa, agregarFases, ajustar, aprobar, sumarSesion, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
@@ -241,6 +241,50 @@ async function ajustarCmd(o) {
     '',
     `Marcador: cada delegación debe empezar con ${marcador(e.runId, 'FX')} (FX = fase) y usar mode "sync".`,
     siguiente(e),
+  ].join('\n'));
+}
+
+// Une las corridas de un mismo requerimiento en una sola (la actual, o --en <id>), para verlo todo en un dashboard.
+async function unirCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const dir = path.dirname(dirCorrida(proyecto, 'x'));
+  let ids = [];
+  try { ids = fs.readdirSync(dir).filter((n) => fs.existsSync(archivoEstado(proyecto, n))); } catch { /* sin corridas */ }
+  const todas = ids.map((id) => leerJson(archivoEstado(proyecto, id))).filter(Boolean);
+  const destino = o.en ? todas.find((c) => c.runId === o.en) : cargarActual(proyecto);
+  if (!destino) {
+    console.log(o.en ? `No encontré la corrida ${o.en} en ${proyecto}.` : `No hay corrida actual en ${proyecto}; indica el destino con --en <id>.`);
+    process.exitCode = 1;
+    return;
+  }
+  const item = o.item !== undefined ? String(o.item).replace(/\D/g, '') : String(destino.item?.id ?? '');
+  const lista = typeof o.corridas === 'string' ? o.corridas.split(',').map((s) => s.trim()).filter(Boolean) : null;
+  if (!lista && !item) {
+    console.log('Uso: pdd unir --item <n> | --corridas <id1,id2> [--en <id destino>]\n  Une en una sola corrida (la actual por defecto) las corridas del mismo requerimiento.');
+    process.exitCode = 1;
+    return;
+  }
+  const delItem = (c) => String(c.item?.id ?? '') === item || new RegExp(`(^|\\D)${item}(\\D|$)`).test(c.requerimiento ?? '');
+  const fuentes = todas.filter((c) => c.runId !== destino.runId && !c.unidaEn && (lista ? lista.includes(c.runId) : delItem(c)));
+  const r = unirCorridas(destino, fuentes);
+  if (r.errores.length) {
+    console.log(`No pude unir las corridas en ${destino.runId}:\n- ${r.errores.join('\n- ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  for (const c of fuentes) {
+    escribirJson(archivoEstado(proyecto, c.runId), { ...c, actualizada: new Date().toISOString() });
+    registrarCorrida({ runId: c.runId, proyecto, estado: c.estado, unidaEn: destino.runId, actualizada: new Date().toISOString() });
+  }
+  guardar(destino);
+  registrarCorrida({ runId: destino.runId, proyecto, estado: destino.estado, sessionId: destino.sessionId, requerimiento: destino.requerimiento.slice(0, 200), creada: destino.creada, actualizada: destino.actualizada });
+  await servidorArriba();
+  await enviar({ evento: 'corridasUnidas', t: new Date().toISOString(), sesion: destino.sessionId, corrida: destino.runId, proyecto, unidas: r.unidas });
+  console.log([
+    `Uní ${r.unidas.length} corrida(s) en ${destino.runId} (${destino.requerimiento}): ${r.unidas.join(', ')}.`,
+    `Quedan ${r.ajustes} ajuste(s) registrados; el historial, la conversación y los resultados anteriores se ven en el mismo dashboard.`,
+    `Dashboard: ${url(destino.runId)}`,
+    siguiente(destino),
   ].join('\n'));
 }
 
@@ -858,6 +902,7 @@ const AYUDA = `pdd <comando>
   estado [--json]          fases y resultado de la corrida actual
   agregar --fases <claves> [--corrida <id>]   suma fases a la corrida (p. ej. pruebas-manuales) sin perder lo hecho
   ajustar --pedido "..." [--replanear]        cambio pedido sobre lo ya hecho: repite implementación (o plan) y lo que sigue, en la misma corrida
+  unir --item <n> | --corridas <ids> [--en <id>]   une en una sola corrida (la actual por defecto) las corridas del mismo requerimiento
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
@@ -876,7 +921,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];
