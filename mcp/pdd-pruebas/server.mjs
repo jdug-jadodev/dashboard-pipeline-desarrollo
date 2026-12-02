@@ -71,7 +71,7 @@ const HERRAMIENTAS = [
 
 function resumenContexto(ctx) {
   if (!ctx.env) {
-    return { configurado: false, mensaje: `No existe ${ctx.proyecto}\\.pipeline-de-desarrollo\\.env. Marca los casos como bloqueados y dile al usuario exactamente esto: ejecuta "pdd pruebas init" en la raíz del proyecto; en .pipeline-de-desarrollo\\.env completa API_URL, API_AUTH_HEADER y API_AUTH_VALOR (o API_AUTH_DESDE_NAVEGADOR), FRONT_URL si hay frontend y BD_* si quieres que busque datos; en datos-prueba.yml escribe las placas o datos de prueba; luego "pdd navegador" si hay frontend. No inventes otros nombres de variables ni ofrezcas alternativas (curl, leer variables de entorno, el .env de la raíz).` };
+    return { configurado: false, mensaje: `No existe ${ctx.proyecto}\\.pipeline-de-desarrollo\\.env. Marca los casos como bloqueados y di en tu respuesta qué falta: la URL del backend (y si usa un header de autenticación fijo) o del frontend, y los datos de prueba (placas…). El usuario se lo dice al orquestador en lenguaje natural y él lo guarda con "pdd pruebas configurar" y "pdd pruebas clave" (el secreto se escribe en una ventana, nunca en el chat). No inventes nombres de variables ni ofrezcas alternativas (curl, leer variables de entorno, el .env de la raíz).` };
   }
   const e = ctx.env;
   return {

@@ -7,6 +7,7 @@ import { metodoPermitido, parsearDatos, redactar, secretosDe, urlPermitida, vali
 import { validar, evaluar } from '../lib/contrato.mjs';
 import { permisoComando } from '../lib/estado.mjs';
 import { criteriosParaAceptar } from '../lib/aceptacion.mjs';
+import { PLANTILLA_DATOS, PLANTILLA_DATOS_PRUEBA, PLANTILLA_ENV, fijarDatosPrueba, fijarEnv, fijarTablas, partirLista } from '../lib/pruebas-manuales.mjs';
 
 const datos = parsearDatos('maximo-filas: 20\ntablas:\n  public.vehiculos: placa, estado\n  propietarios: *\nenmascarar: documento\n');
 
@@ -97,4 +98,22 @@ test('el MCP pdd-pruebas responde por stdio y lista sus herramientas', async () 
   p.kill();
   assert.equal(respuestas[0].result.serverInfo.name, 'pdd-pruebas');
   assert.deepEqual(respuestas[1].result.tools.map((t) => t.name).sort(), ['api', 'consulta_bd', 'contexto', 'navegador']);
+});
+
+test('configurar en lenguaje natural: fija el .env, reemplaza los ejemplos y arma listas y tablas válidas', () => {
+  const env = fijarEnv(PLANTILLA_ENV, { API_URL: 'http://localhost:8083/csmovilidad', NUEVA: 'x' });
+  assert.match(env, /^API_URL=http:\/\/localhost:8083\/csmovilidad$/m);
+  assert.match(env, /^FRONT_URL=$/m);
+  assert.match(env, /^NUEVA=x$/m);
+  assert.throws(() => fijarEnv(env, { API_URL: 'a\nB=1' }));
+  assert.deepEqual(partirLista('LRV469 (vigente, con póliza), ANA101'), [{ valor: 'LRV469', nota: 'vigente, con póliza' }, { valor: 'ANA101' }]);
+  const dp = fijarDatosPrueba(PLANTILLA_DATOS_PRUEBA, { placas: partirLista('LRV469 (vigente), ANA101') });
+  assert.doesNotMatch(dp, /ABC123|operador/);
+  assert.match(dp, /placas:\n {2}- LRV469 {3}# vigente\n {2}- ANA101\n/);
+  assert.match(fijarDatosPrueba(dp, { placas: partirLista('ISA123') }), /placas:\n {2}- ISA123\n$/);
+  const datos = parsearDatos(fijarTablas(PLANTILLA_DATOS, 'public.vehiculos: placa, estado; propietarios: *', 'documento'));
+  assert.deepEqual(Object.keys(datos.tablas).sort(), ['propietarios', 'vehiculos']);
+  assert.equal(datos.tablas.propietarios, '*');
+  assert.deepEqual(datos.enmascarar, ['documento']);
+  assert.throws(() => fijarTablas(PLANTILLA_DATOS, 'x; drop table: *'));
 });

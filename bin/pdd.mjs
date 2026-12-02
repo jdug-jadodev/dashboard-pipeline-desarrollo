@@ -15,7 +15,7 @@ import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultim
 import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
-import { crearPlantillas } from '../lib/pruebas-manuales.mjs';
+import { ARCHIVOS as ARCHIVOS_PRUEBAS, crearPlantillas, fijarDatosPrueba, fijarEnv, fijarTablas, partirLista } from '../lib/pruebas-manuales.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
 const EVENTOS_HERRAMIENTA = new Set(['preToolUse', 'postToolUse', 'postToolUseFailure']);
@@ -464,15 +464,141 @@ function rutaNavegador(env) {
   return null;
 }
 
-function pruebasCmd(o) {
-  const proyecto = raizProyecto(o.proyecto || process.cwd());
-  if (o._[1] !== 'init') {
-    const env = envPruebas(proyecto);
-    console.log(env
-      ? `Pruebas manuales configuradas en ${path.join(proyecto, '.pipeline-de-desarrollo')}\n  API_URL=${env.API_URL || '(vacío)'}  FRONT_URL=${env.FRONT_URL || '(vacío)'}  BD=${env.BD_HOST ? `${env.BD_HOST}/${env.BD_NOMBRE}` : '(sin base de datos)'}`
-      : 'Uso: pdd pruebas init   crea .env, datos.yml y datos-prueba.yml en .pipeline-de-desarrollo/ (excluido de git)');
+const OPCIONES_ENV = {
+  'api-url': 'API_URL', 'auth-header': 'API_AUTH_HEADER', 'auth-desde-navegador': 'API_AUTH_DESDE_NAVEGADOR', 'auth-prefijo': 'API_AUTH_PREFIJO',
+  headers: 'API_HEADERS', 'front-url': 'FRONT_URL', 'login-patron': 'LOGIN_PATRON', navegador: 'NAVEGADOR', 'navegador-ruta': 'NAVEGADOR_RUTA',
+  hosts: 'HOSTS_PERMITIDOS', 'bd-host': 'BD_HOST', 'bd-puerto': 'BD_PUERTO', 'bd-nombre': 'BD_NOMBRE', 'bd-usuario': 'BD_USUARIO', 'bd-ssl': 'BD_SSL',
+};
+
+const USO_PRUEBAS = `Uso:
+  pdd pruebas init        crea .env, datos.yml y datos-prueba.yml en .pipeline-de-desarrollo/ (excluido de git)
+  pdd pruebas configurar  [--api-url <url>] [--auth-header <nombre>] [--auth-desde-navegador localStorage:clave] [--front-url <url>]
+                          [--bd-host h --bd-puerto p --bd-nombre n --bd-usuario u] [--navegador edge|chrome|brave] [--hosts h1,h2]
+                          [--placas "LRV469 (vigente), ANA101"] [--datos "documentos=1,2; polizas=P1"]
+                          [--tablas "public.vehiculos: placa, estado; propietarios: *"] [--enmascarar "documento, correo"]
+  pdd pruebas clave [--bd]  pide el valor del header de autenticación (o la clave de la BD) en una ventana, oculto; nunca por el chat
+  pdd pruebas             muestra la configuración (sin secretos)`;
+
+function archivoPruebas(proyecto, nombre) {
+  return path.join(proyecto, '.pipeline-de-desarrollo', nombre);
+}
+
+function mostrarPruebas(proyecto) {
+  const env = envPruebas(proyecto);
+  if (!env) return console.log(`Pruebas manuales sin configurar en ${proyecto}.\n\n${USO_PRUEBAS}`);
+  const v = (k) => env[k] || '(vacío)';
+  const secreto = (k) => (env[k] ? `✓ guardado (${env[k].length} caracteres)` : '✗ falta');
+  const leer = (n) => { try { return fs.readFileSync(archivoPruebas(proyecto, n), 'utf8').split(/\r?\n/).filter((l) => l.trim() && !l.trim().startsWith('#')).join('\n'); } catch { return ''; } };
+  console.log([
+    `Pruebas manuales · ${path.join(proyecto, '.pipeline-de-desarrollo')}`,
+    `  API_URL=${v('API_URL')}  autenticación: ${env.API_AUTH_VALOR ? `${env.API_AUTH_HEADER || 'Authorization'} ${secreto('API_AUTH_VALOR')}` : env.API_AUTH_DESDE_NAVEGADOR ? `desde el navegador (${env.API_AUTH_DESDE_NAVEGADOR})` : 'ninguna'}`,
+    `  FRONT_URL=${v('FRONT_URL')}  navegador: ${env.NAVEGADOR || 'edge'}`,
+    `  BD: ${env.BD_HOST ? `${env.BD_USUARIO || '?'}@${env.BD_HOST}:${env.BD_PUERTO || 5432}/${env.BD_NOMBRE || '?'} · clave ${secreto('BD_CLAVE')}` : '(sin base de datos)'}`,
+    '', 'datos-prueba.yml:', leer(ARCHIVOS_PRUEBAS.datosPrueba).replace(/^/gm, '  ') || '  (vacío)',
+    '', 'datos.yml:', leer(ARCHIVOS_PRUEBAS.datos).replace(/^/gm, '  ') || '  (vacío)',
+  ].join('\n'));
+}
+
+function configurarPruebas(o, proyecto) {
+  if (o.help) return console.log(USO_PRUEBAS);
+  const secretos = ['auth-valor', 'bd-clave', 'clave', 'token'].filter((k) => o[k] !== undefined);
+  if (secretos.length) {
+    console.log(`✗ No pases secretos por la línea de comandos (--${secretos.join(', --')}): quedan en el historial y en el chat. Usa: pdd pruebas clave${secretos.includes('bd-clave') ? ' --bd' : ''}`);
+    process.exitCode = 1;
     return;
   }
+  crearPlantillas(proyecto);
+  excluirDeGit(proyecto);
+  const cambios = [];
+  try {
+    const valores = Object.fromEntries(Object.entries(OPCIONES_ENV).filter(([op]) => typeof o[op] === 'string').map(([op, k]) => [k, o[op].trim()]));
+    const envArchivo = archivoPruebas(proyecto, ARCHIVOS_PRUEBAS.env);
+    fs.writeFileSync(envArchivo, fijarEnv(fs.readFileSync(envArchivo, 'utf8'), valores));
+    cambios.push(...Object.entries(valores).map(([k, v]) => `${k}=${v || '(vacío)'}`));
+
+    const listas = {};
+    if (typeof o.placas === 'string') listas.placas = partirLista(o.placas);
+    if (typeof o.datos === 'string') {
+      for (const parte of o.datos.split(';').map((x) => x.trim()).filter(Boolean)) {
+        const i = parte.indexOf('=');
+        if (i < 1) throw new Error(`--datos espera "nombre=valor1, valor2; otro=valor" y recibió "${parte}"`);
+        listas[parte.slice(0, i).trim()] = partirLista(parte.slice(i + 1));
+      }
+    }
+    if (Object.keys(listas).length) {
+      const a = archivoPruebas(proyecto, ARCHIVOS_PRUEBAS.datosPrueba);
+      fs.writeFileSync(a, fijarDatosPrueba(fs.readFileSync(a, 'utf8'), listas));
+      cambios.push(...Object.entries(listas).map(([k, it]) => `${k}: ${it.map((x) => x.valor).join(', ')}`));
+    }
+    if (typeof o.tablas === 'string' || typeof o.enmascarar === 'string') {
+      const a = archivoPruebas(proyecto, ARCHIVOS_PRUEBAS.datos);
+      fs.writeFileSync(a, fijarTablas(fs.readFileSync(a, 'utf8'), typeof o.tablas === 'string' ? o.tablas : undefined, typeof o.enmascarar === 'string' ? o.enmascarar : undefined));
+      if (typeof o.tablas === 'string') cambios.push(`tablas permitidas: ${o.tablas}`);
+      if (typeof o.enmascarar === 'string') cambios.push(`enmascarar: ${o.enmascarar}`);
+    }
+  } catch (err) {
+    console.log(`✗ ${err.message}`);
+    process.exitCode = 1;
+    return;
+  }
+  const env = envPruebas(proyecto);
+  const falta = [];
+  if (!env.API_URL && !env.FRONT_URL) falta.push('la URL del backend (API_URL) o del frontend (FRONT_URL)');
+  if (env.API_URL && !env.API_AUTH_VALOR && !env.API_AUTH_DESDE_NAVEGADOR) falta.push('la autenticación del backend si la necesita: ejecuta "pdd pruebas clave" (abre una ventana para pegar el valor) o usa --auth-desde-navegador');
+  if (env.BD_HOST && !env.BD_CLAVE) falta.push('la clave de la BD: ejecuta "pdd pruebas clave --bd"');
+  if (env.FRONT_URL) falta.push('iniciar sesión en el navegador de pruebas: "pdd navegador"');
+  console.log([
+    cambios.length ? `✓ Guardado:\n${cambios.map((c) => `  ${c}`).join('\n')}` : 'Sin cambios.',
+    ...(falta.length ? ['', 'Falta:', ...falta.map((f) => `  - ${f}`)] : ['', 'Listo para pruebas manuales.']),
+  ].join('\n'));
+}
+
+// El valor secreto se escribe en una ventana propia (oculto) y va directo al .env: no pasa por el chat ni por el agente.
+async function clavePruebas(o, proyecto) {
+  const k = o.bd ? 'BD_CLAVE' : 'API_AUTH_VALOR';
+  crearPlantillas(proyecto);
+  excluirDeGit(proyecto);
+  const envArchivo = archivoPruebas(proyecto, ARCHIVOS_PRUEBAS.env);
+  const antes = envPruebas(proyecto)?.[k] ?? '';
+  if (!process.stdin.isTTY && !o.ventana) {
+    if (process.platform !== 'win32') { console.log(`Ejecuta "pdd pruebas clave${o.bd ? ' --bd' : ''}" en una terminal.`); process.exitCode = 1; return; }
+    console.log(`Abrí una ventana para que el usuario escriba ${o.bd ? 'la clave de la BD' : 'el valor del header de autenticación'}. Esperando…`);
+    await new Promise((ok) => {
+      const linea = `start "pdd - clave de pruebas" /wait "${process.execPath}" "${path.join(RAIZ, 'bin', 'pdd.mjs')}" pruebas clave --ventana${o.bd ? ' --bd' : ''} --proyecto "${proyecto}"`;
+      const p = spawn('cmd', ['/d', '/s', '/c', `"${linea}"`], { stdio: 'ignore', windowsVerbatimArguments: true });
+      p.on('exit', ok);
+      p.on('error', ok);
+    });
+    const despues = envPruebas(proyecto)?.[k] ?? '';
+    if (despues && despues !== antes) console.log(`✓ ${k} guardado en .pipeline-de-desarrollo/.env (${despues.length} caracteres). Nadie más lo ve: solo el MCP pdd-pruebas.`);
+    else { console.log(`✗ No se guardó ${k} (se cerró la ventana sin escribirlo). Pídele al usuario que lo intente de nuevo.`); process.exitCode = 1; }
+    return;
+  }
+  const env = envPruebas(proyecto) ?? {};
+  const header = env.API_AUTH_HEADER || 'Authorization';
+  console.log(o.bd
+    ? `Clave del usuario ${env.BD_USUARIO || '(BD_USUARIO)'} de la base de datos (solo lectura).`
+    : `Valor completo del header "${header}" para ${env.API_URL || 'el backend'} (incluye "Bearer " si lo lleva).`);
+  console.log('Se guarda en .pipeline-de-desarrollo/.env (excluido de git). El agente no lo ve; en la evidencia se enmascara.\n');
+  let valor = '';
+  try {
+    valor = await leerOculto(o.bd ? 'Clave: ' : `${header}: `);
+  } catch { /* cancelado */ }
+  if (!o.bd) valor = valor.replace(new RegExp(`^${header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*`, 'i'), '');
+  if (!valor) console.log('No escribiste nada; no cambié el .env.');
+  else {
+    fs.writeFileSync(envArchivo, fijarEnv(fs.readFileSync(envArchivo, 'utf8'), { [k]: valor }));
+    console.log(`✓ Guardado (${valor.length} caracteres).`);
+  }
+  if (o.ventana) await new Promise((r) => setTimeout(r, 1500));
+}
+
+async function pruebasCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const sub = o._[1];
+  if (sub === 'configurar') return configurarPruebas(o, proyecto);
+  if (sub === 'clave') return clavePruebas(o, proyecto);
+  if (sub !== 'init') return mostrarPruebas(proyecto);
   const creadas = crearPlantillas(proyecto);
   excluirDeGit(proyecto);
   console.log([
@@ -482,6 +608,8 @@ function pruebasCmd(o) {
     '2. En datos.yml define qué tablas/columnas puede consultar.',
     '3. En datos-prueba.yml deja las placas/datos que puede usar.',
     '4. pdd navegador  → abre el navegador de pruebas; inicia sesión tú y déjalo abierto.',
+    '',
+    'O díselo al orquestador en el chat y él usa "pdd pruebas configurar" y "pdd pruebas clave".',
   ].join('\n'));
 }
 
@@ -692,6 +820,8 @@ const AYUDA = `pdd <comando>
   azure conectar|estado|olvidar [--org <org>]   PAT de Azure DevOps (se guarda cifrado con DPAPI)
   item <n> [--json]        muestra un work item (HU, HT, bug, tarea…) de Azure DevOps
   pruebas init             plantillas de pruebas manuales (.env, datos.yml, datos-prueba.yml) en .pipeline-de-desarrollo/
+  pruebas configurar ...   guarda URLs, BD, placas/datos y tablas permitidas sin editar archivos (pdd pruebas configurar --help)
+  pruebas clave [--bd]     abre una ventana para escribir, oculto, el valor del header de auth (o la clave de la BD)
   navegador                abre Edge/Chrome/Brave de pruebas (perfil propio) para que inicies sesión y el agente lo use
   servidor                 levanta el servidor en primer plano
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
