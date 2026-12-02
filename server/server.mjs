@@ -12,6 +12,7 @@ import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearVigia } from '../lib/esperas.mjs';
 import { crearAlarma, guardarPreferencias, preferencias } from '../lib/alarma.mjs';
 import { criteriosParaAceptar, registrarAceptacion } from '../lib/aceptacion.mjs';
+import { dirEvidencia, leerRegistro } from '../lib/pruebas-manuales.mjs';
 
 const creandoPr = new Set();
 const alarma = crearAlarma();
@@ -147,7 +148,18 @@ function detalleCorrida(runId) {
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
   const ctl = leerControl(e);
   const control = { pausa: ctl.pausa, escritura: ctl.escritura, instrucciones: instruccionesConEstado(e) };
-  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, conversacion: conv, siguiente: siguiente(e), aceptar: criteriosParaAceptar(e) };
+  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, conversacion: conv, siguiente: siguiente(e), aceptar: criteriosParaAceptar(e), manuales: manualesDe(e) };
+}
+
+// Evidencia de las pruebas manuales: lo que registró el MCP pdd-pruebas (sin los textos largos).
+function manualesDe(e) {
+  if (!e.fases?.F9) return null;
+  const registro = leerRegistro(e.proyecto, e.runId).map((x) => ({
+    ...x,
+    respuesta: typeof x.respuesta === 'string' ? x.respuesta.slice(0, 1500) : x.respuesta,
+    texto: typeof x.texto === 'string' ? x.texto.slice(0, 800) : x.texto,
+  }));
+  return { registro };
 }
 
 function sesiones() {
@@ -255,10 +267,16 @@ async function manejar(req, res) {
     if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
     const r = registrarAceptacion(e, json((await cuerpo(req, 64 * 1024)).toString('utf8')) ?? {});
     if (r.error) return responder(res, 409, r);
-    const ev = { evento: 'aceptacion', t: r.aceptacion.fecha, corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'F9', aceptada: r.aceptacion.aceptada, pendientes: r.aceptacion.pendientes, por: r.aceptacion.por };
+    const ev = { evento: 'aceptacion', t: r.aceptacion.fecha, corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'cierre', aceptada: r.aceptacion.aceptada, pendientes: r.aceptacion.pendientes, por: r.aceptacion.por };
     if (e.sessionId) registrar(ev);
     emitir('evento', ev);
     return responder(res, 200, r.aceptacion);
+  }
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/evidencia\/(\d{3,4}\.png)$/);
+  if (req.method === 'GET' && m) {
+    const e = buscarCorrida(m[1]);
+    if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
+    return fs.readFile(path.join(dirEvidencia(e.proyecto, e.runId), m[2]), (err, datos) => (err ? responder(res, 404, { error: 'no existe' }) : responder(res, 200, datos, 'image/png')));
   }
   m = ruta.match(/^\/api\/corridas\/([\w.-]+)$/);
   if (req.method === 'GET' && m) {
@@ -288,7 +306,7 @@ async function manejar(req, res) {
     if (creandoPr.has(e.runId)) return responder(res, 409, { error: 'ya se está creando el PR de esta corrida' });
     const datos = json((await cuerpo(req, 256 * 1024)).toString('utf8')) ?? {};
     creandoPr.add(e.runId);
-    const base = { t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'F9' };
+    const base = { t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'cierre' };
     try {
       const pr = await crearPrCorrida(e, datos);
       const ev = { ...base, evento: 'prCreado', t: new Date().toISOString(), pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };

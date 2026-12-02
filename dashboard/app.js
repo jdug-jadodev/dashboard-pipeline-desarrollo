@@ -1,7 +1,7 @@
 // F1 y F2 ya no son parte del pipeline; se dejan para mostrar corridas viejas.
 const FASES = [
   ['F1', 'Refinamiento'], ['F2', 'Arquitectura'], ['F3', 'Plan'], ['F4', 'Seguridad del plan'],
-  ['F5', 'Implementación'], ['F6', 'Pruebas'], ['F7', 'SAST'], ['F8', 'Code review'],
+  ['F5', 'Implementación'], ['F6', 'Pruebas'], ['F7', 'SAST'], ['F8', 'Code review'], ['F9', 'Pruebas manuales'],
 ];
 const visibles = (e) => FASES.filter(([id]) => e.fases?.[id] && !e.fases[id].noPedida && !(['F1', 'F2'].includes(id) && e.fases[id].estado === 'omitida'));
 const ESTADOS = {
@@ -201,7 +201,7 @@ function chipsCorrida(d) {
 const TABS = [
   ['plan', 'Plan de implementación', ['F3']], ['impl', 'Implementación', ['F5']], ['conv', 'Conversación'], ['tl', 'Línea de tiempo'],
   ['arch', 'Archivos tocados'], ['qa', 'Pruebas y cobertura', ['F6']], ['seg', 'Seguridad', ['F4', 'F7']], ['cr', 'Code review', ['F8']],
-  ['acep', 'Aceptación y PR', []], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
+  ['manual', 'Pruebas manuales', ['F9']], ['acep', 'Aceptación y PR', []], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
 ];
 const tabsDe = (e) => TABS.filter(([k, , ids]) => !ids || k === 'acep' || ids.some((id) => viva(e, id)));
 
@@ -587,6 +587,76 @@ function paneQa(e) {
   return html;
 }
 
+// ---------- pruebas manuales (F9) ----------
+
+const VER_MANUAL = { cumple: ['✓', 't-ok', 'Cumple'], 'no-cumple': ['✗', 't-hi', 'No cumple'], bloqueado: ['⛔', 't-me', 'Bloqueado'] };
+const ICONO_EV = { api: '⇄', navegador: '🖥', bd: '🗄' };
+const colorHttp = (s) => (!s ? 't-hi' : s < 300 ? 't-ok' : s < 400 ? 't-lo' : s < 500 ? 't-me' : 't-hi');
+const urlEvidencia = (e, archivo) => `/api/corridas/${encodeURIComponent(e.runId)}/evidencia/${encodeURIComponent(archivo)}`;
+
+function evidenciaHtml(e, r) {
+  const cab = `<span class="ev-n">#${esc(r.n)}</span><span class="ev-ic">${ICONO_EV[r.tipo] ?? '•'}</span>`;
+  let cuerpo = '';
+  if (r.tipo === 'api') {
+    cuerpo = `<code>${esc(r.metodo)} ${esc(recorte(r.url, 90))}</code>${r.estado ? tg(`HTTP ${r.estado}`, colorHttp(r.estado)) : tg(r.error ? 'error' : '—', 't-hi')}${r.ms != null ? `<span class="sutil">${esc(r.ms)} ms</span>` : ''}`;
+    if (r.respuesta || r.error) cuerpo += `<details><summary>Respuesta</summary><pre class="bloque">${esc(r.error ?? r.respuesta)}</pre></details>`;
+  } else if (r.tipo === 'bd') {
+    cuerpo = `<span>${esc(r.proposito || 'Consulta de solo lectura')}</span>${r.error ? tg('error', 't-hi') : tg(`${r.filas ?? 0} fila(s)`, 't-lo')}<details><summary>SQL${r.muestra?.length ? ' y resultado' : ''}</summary><pre class="bloque">${esc(r.sql)}${r.error ? `\n\n${esc(r.error)}` : ''}${r.muestra?.length ? `\n\n${esc(JSON.stringify(r.muestra.slice(0, 5), null, 2))}` : ''}</pre></details>`;
+  } else {
+    cuerpo = `<span>${esc(r.accion)}${r.objetivo ? ` «${esc(recorte(r.objetivo, 60))}»` : ''}</span>${r.error ? tg('error', 't-hi') : ''}${r.sesionExpirada ? tg('sesión expirada', 't-me') : ''}`;
+  }
+  return `<div class="ev">${cab}<div class="ev-c">${r.paso ? `<b>${esc(r.paso)}</b>` : ''}<div class="ev-l">${cuerpo}</div></div></div>`;
+}
+
+const galeria = (e, entradas) => {
+  const fotos = entradas.filter((r) => r.captura);
+  return fotos.length ? `<div class="galeria">${fotos.map((r) => `<a href="${urlEvidencia(e, r.captura)}" target="_blank" rel="noopener" title="#${esc(r.n)} ${esc(r.paso || r.accion || '')}"><img loading="lazy" src="${urlEvidencia(e, r.captura)}" alt="captura #${esc(r.n)}"><span>#${esc(r.n)}${r.paso ? ` · ${esc(recorte(r.paso, 40))}` : ''}</span></a>`).join('')}</div>` : '';
+};
+
+function casoManual(e, c, registro) {
+  const v = VER_MANUAL[c.veredicto] ?? ['•', 't-lo', c.veredicto ?? '—'];
+  const citadas = new Set((c.evidencias ?? []).map(Number));
+  const mismo = (x) => String(x ?? '').trim().toLowerCase() === String(c.criterio ?? '').trim().toLowerCase();
+  const entradas = registro.filter((r) => citadas.has(r.n) || (c.criterio && mismo(r.criterio)));
+  return `<div class="pm-caso ${esc(c.veredicto ?? '')}">
+    <div class="acep-cab"><span class="ca-id">${esc(c.criterio)}</span><b>${esc(c.titulo ?? '')}</b>${tg(`${v[0]} ${v[2]}`, v[1])}${c.tipo ? `<span class="pill">${esc(c.tipo)}</span>` : ''}</div>
+    ${c.datos ? `<div class="sutil">Datos de prueba: <b>${esc(c.datos)}</b></div>` : ''}
+    <div class="pm-vs"><div><em>Esperado</em>${esc(c.esperado ?? '—')}</div><div class="${c.veredicto === 'no-cumple' ? 'mal' : c.veredicto === 'cumple' ? 'ok' : ''}"><em>Obtenido</em>${esc(c.obtenido ?? '—')}</div></div>
+    ${c.porque ? `<div class="nota">${esc(c.porque)}</div>` : ''}
+    ${c.pasos?.length ? `<details class="gk"><summary>Pasos que siguió (${c.pasos.length})</summary><ol class="pm-pasos">${c.pasos.map((p) => `<li>${esc(p)}</li>`).join('')}</ol></details>` : ''}
+    ${galeria(e, entradas)}
+    ${entradas.length ? `<details class="gk"${entradas.length <= 4 ? ' open' : ''}><summary>Evidencia registrada por el pipeline (${entradas.length})</summary>${entradas.map((r) => evidenciaHtml(e, r)).join('')}</details>` : c.veredicto !== 'bloqueado' ? '<div class="aviso mal">⚠ Sin evidencia registrada para este criterio.</div>' : ''}
+  </div>`;
+}
+
+function paneManual(d) {
+  const e = d.estado;
+  const f = e.fases.F9;
+  const c = e.contratos?.F9;
+  const registro = d.manuales?.registro ?? [];
+  const casos = c?.data?.casos ?? [];
+  if (!c || f?.estado === 'en_curso') {
+    if (f?.estado !== 'en_curso') return nada(f?.estado === 'omitida' || f?.omitida ? `Pruebas manuales omitidas: ${f.motivo}` : 'Las pruebas manuales todavía no se ejecutan.');
+    let html = veredicto('curso', '⟳', 'El probador está probando la funcionalidad…', `${registro.length} acción(es) registradas hasta ahora.${c ? ' Abajo está el resultado anterior.' : ''}`);
+    html += galeria(e, registro.slice(-6));
+    if (registro.length) html += `<h5>Últimas acciones</h5>${registro.slice(-8).reverse().map((r) => evidenciaHtml(e, r)).join('')}`;
+    return html;
+  }
+  const n = (k) => casos.filter((x) => x.veredicto === k).length;
+  const [si, no, bloq] = [n('cumple'), n('no-cumple'), n('bloqueado')];
+  let html = no
+    ? veredicto('mal', '✗', `${no} criterio(s) no cumplen`, esc(c.summary ?? ''))
+    : bloq
+      ? veredicto('espera', '⛔', `${bloq} criterio(s) no se pudieron probar`, esc(c.summary ?? ''))
+      : veredicto('ok', '✓', 'Todos los criterios cumplen en la prueba manual', esc(c.summary ?? ''));
+  html += `<div class="cifras">${cifra(si, 'Cumplen', '', 'verde')}${cifra(no, 'No cumplen', 'vuelven a implementación', 'rojo')}${cifra(bloq, 'Bloqueados', 'necesitan algo de ti', 'ambar')}${cifra(registro.length, 'Evidencias', `${registro.filter((r) => r.captura).length} capturas`, 'azul')}</div>`;
+  html += reparto([[si, verde, 'Cumplen'], [no, rojo, 'No cumplen'], [bloq, ambar, 'Bloqueados']]);
+  html += '<div class="sello">🛡 <span><b>Evidencia del pipeline:</b> cada captura, petición y consulta la registró el MCP pdd-pruebas al momento de ejecutarla; los secretos se enmascaran.</span></div>';
+  html += casos.map((x) => casoManual(e, x, registro)).join('');
+  if (registro.length) html += `<details class="grupo"><summary>Registro completo (${registro.length} acciones)</summary>${registro.map((r) => evidenciaHtml(e, r)).join('')}</details>`;
+  return html;
+}
+
 // ---------- code review ----------
 
 const hallazgosCr = (f8) => f8?.data?.hallazgos ?? f8?.data?.comentarios ?? [];
@@ -680,7 +750,7 @@ function paneAcep(d) {
       ? veredicto('ok', '✓', 'Funcionalidad aceptada', `Por ${esc(a.por)} · ${esc(cuando(a.fecha))}${a.pendientes ? ` · ${a.pendientes} criterio(s) para después` : ''}`)
       : veredicto('mal', '✗', 'No aceptada: hay criterios que no funcionan', 'El PR queda bloqueado hasta corregirlos o marcarlos para después.');
     if (cs.length > 1) html += `<div class="cifras">${cifra(n('ok'), 'Funcionan', '', 'verde')}${cifra(n('no'), 'No funcionan', 'para revisión y solución', 'rojo')}${cifra(n('despues'), 'Para después', '', 'morado')}</div>`;
-    html += `<div class="acep">${cs.map(([id, c]) => `<div class="acep-c ${esc(c.estado)}"><div class="acep-cab"><span class="ca-id">${esc(nombreCa(id))}</span><b>${esc(c.titulo ?? '')}</b><span class="res ${esc(c.estado)}">${esc(TEXTO_ACEP[c.estado])}</span></div>${ESTADO_CA[c.pruebas] ? `<div class="sutil">Pruebas automáticas: ${esc(ESTADO_CA[c.pruebas][2])}</div>` : ''}${c.nota ? `<div class="nota">${esc(c.nota)}</div>` : ''}</div>`).join('')}</div>`;
+    html += `<div class="acep">${cs.map(([id, c]) => `<div class="acep-c ${esc(c.estado)}"><div class="acep-cab"><span class="ca-id">${esc(nombreCa(id))}</span><b>${esc(c.titulo ?? '')}</b><span class="res ${esc(c.estado)}">${esc(TEXTO_ACEP[c.estado])}</span></div>${ESTADO_CA[c.pruebas] ? `<div class="sutil">Pruebas automáticas: ${esc(ESTADO_CA[c.pruebas][2])}</div>` : ''}${VER_MANUAL[c.manual] ? `<div class="sutil">Prueba manual del agente: ${esc(VER_MANUAL[c.manual][2].toLowerCase())}</div>` : ''}${c.nota ? `<div class="nota">${esc(c.nota)}</div>` : ''}</div>`).join('')}</div>`;
     if (a.nota) html += `<div class="nota grande"><b>Observaciones</b>${esc(a.nota)}</div>`;
     if (!e.pr?.url) html += '<div class="botonera"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
     return html + (a.aceptada ? formularioPr(e) : '');
@@ -693,7 +763,8 @@ function paneAcep(d) {
     const r = b.criterios[c.id] ?? {};
     const auto = ESTADO_CA[c.pruebas];
     html += `<div class="acep-c ${esc(r.estado ?? '')}">
-      <div class="acep-cab"><span class="ca-id">${esc(nombreCa(c.id))}</span><b>${esc(c.titulo)}</b>${auto ? tg(`${auto[0]} pruebas: ${auto[2]}`, auto[1]) : ''}</div>
+      <div class="acep-cab"><span class="ca-id">${esc(nombreCa(c.id))}</span><b>${esc(c.titulo)}</b>${auto ? tg(`${auto[0]} pruebas: ${auto[2]}`, auto[1]) : ''}${c.manual && VER_MANUAL[c.manual.veredicto] ? tg(`${VER_MANUAL[c.manual.veredicto][0]} probador: ${VER_MANUAL[c.manual.veredicto][2].toLowerCase()}`, VER_MANUAL[c.manual.veredicto][1]) : ''}</div>
+      ${c.manual?.obtenido || c.manual?.porque ? `<div class="sutil">🧭 El probador obtuvo: ${esc(recorte(c.manual.obtenido || c.manual.porque, 220))}${c.manual.evidencias ? ` · ${c.manual.evidencias} evidencia(s) en «Pruebas manuales»` : ''}</div>` : ''}
       ${c.texto ? `<details class="gk"><summary>Ver el criterio</summary>${gherkin(c.texto)}</details>` : ''}
       <div class="seg">${RESP_ACEP.map(([v, t]) => `<label class="${v}${r.estado === v ? ' on' : ''}"><input type="radio" name="acep-${esc(c.id)}" data-acep-estado="${esc(c.id)}" value="${v}"${r.estado === v ? ' checked' : ''}>${t}</label>`).join('')}</div>
       ${r.estado && r.estado !== 'ok' ? `<textarea data-acep-nota="${esc(c.id)}" rows="2" placeholder="${r.estado === 'no' ? '¿Qué falla? ¿Con qué dato lo probaste?' : '¿Por qué se deja para después?'}">${esc(r.nota ?? '')}</textarea>` : ''}</div>`;
@@ -885,6 +956,7 @@ function resumenCorrida(d) {
   const e = d.estado;
   const f6 = e.contratos?.F6?.data;
   const f8 = e.contratos?.F8;
+  const f9 = e.contratos?.F9?.data?.casos;
   const corregir = hallazgosCr(f8).filter((x) => x.tipo === 'corregir').length;
   const fin = e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null);
   const [txt] = ESTADOS[e.estado] ?? [e.estado];
@@ -893,6 +965,7 @@ function resumenCorrida(d) {
     f6?.pruebas && ['🧪', 'Pruebas', `${num(f6.pruebas.total - (f6.pruebas.fallidas ?? 0))} / ${num(f6.pruebas.total)} pasan`],
     f6?.cobertura != null && ['📈', 'Cobertura', `${num(f6.cobertura)}%`],
     f8 && ['🔍', 'Code review', corregir ? `${corregir} por corregir` : 'aprobado'],
+    f9 && ['🧭', 'Pruebas manuales', `${f9.filter((x) => x.veredicto === 'cumple').length} / ${f9.length} cumplen`],
     e.aceptacion && ['👤', 'Aceptación', e.aceptacion.aceptada ? 'aceptada' : 'no aceptada'],
     e.pr?.url && ['🔀', 'Pull request', `#${e.pr.id}`],
     ['⏱', 'Duración', duracion(e.creada, fin)],
@@ -909,7 +982,6 @@ function paneFin(d) {
 
 function paneFase(d, id) {
   const e = d.estado;
-  if (id === 'F9') return paneFin(d);
   const f = e.fases[id];
   const c = e.contratos?.[id];
   let html = '';
@@ -936,7 +1008,7 @@ function renderCorrida() {
   const panes = {
     plan: () => conFases(d, ['F3'], panePlan(e)), impl: () => conFases(d, ['F5'], paneImpl(e)), conv: () => paneConv(d), tl: () => paneTl(d.eventos),
     arch: () => paneArch(d.eventos), qa: () => conFases(d, ['F6'], paneQa(e)), seg: () => conFases(d, ['F4', 'F7'], paneSeg(e)),
-    cr: () => conFases(d, ['F8'], paneCr(e)), acep: () => paneAcep(d), consumo: () => paneConsumo(d), fin: () => paneFin(d),
+    cr: () => conFases(d, ['F8'], paneCr(e)), manual: () => conFases(d, ['F9'], paneManual(d)), acep: () => paneAcep(d), consumo: () => paneConsumo(d), fin: () => paneFin(d),
   };
   const tabs = tabsDe(e);
   if (!vista.tab || !tabs.some(([k]) => k === vista.tab)) vista.tab = tabPorDefecto(e);

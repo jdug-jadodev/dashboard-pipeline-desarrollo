@@ -17,9 +17,10 @@ El usuario llega con la historia **ya refinada**: no refines el requerimiento ni
 
      | Pide | Fases (`--fases`) |
      |---|---|
-     | implementar / desarrollar una HU, HT o cambio | `plan,seguridad-plan,implementar,pruebas,sast,revision` |
+     | implementar / desarrollar una HU, HT o cambio | `plan,seguridad-plan,implementar,pruebas,sast,revision` (+ `pruebas-manuales` si el proyecto tiene `.pipeline-de-desarrollo/.env`) |
      | solo analizar o planear, "qué tocarías" | `plan,seguridad-plan` |
      | pruebas unitarias / cobertura de algo ya hecho | `pruebas` |
+     | probar como QA, pruebas manuales/funcionales, "prueba los criterios" | `pruebas-manuales` |
      | revisar los cambios antes del PR | `revision` |
      | análisis de seguridad del código | `sast` |
      | corregir un bug puntual | `plan,implementar,pruebas,revision` |
@@ -57,6 +58,7 @@ El usuario llega con la historia **ya refinada**: no refines el requerimiento ni
 | Pruebas (F6) | Pruebas unitarias, ejecución y cobertura (JaCoCo en Java). | verdes y cobertura ≥ mínima; si falla vuelve a Implementación |
 | SAST (F7) | Análisis tipo Checkmarx. | críticos/altos vuelven a Implementación |
 | Code review (F8) | Como un PR y como Sonar, con el estándar del proyecto. El pipeline le prepara el diff. | "corregir" vuelve a Implementación |
+| Pruebas manuales (F9) | El agente probador prueba cada criterio de aceptación en el backend y el frontend reales (navegador de pruebas con sesión iniciada por el usuario), con evidencia: capturas, peticiones y consultas de solo lectura. | "no-cumple" vuelve a Implementación; "bloqueado" (p. ej. sesión expirada) espera al usuario |
 | Cierre | Lo haces tú. | — |
 
 Las fases que no se pidieron o que el pipeline marque como omitidas no se ejecutan.

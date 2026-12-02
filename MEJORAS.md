@@ -22,7 +22,14 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 | r7 | Dashboard con menos información y más claro | ✅ sin los cuadros de fases de arriba; pestañas en orden de trabajo (Plan de implementación, **Implementación**, Conversación, Línea de tiempo, Archivos tocados, Pruebas y cobertura, Seguridad, Code review, Aceptación y PR, Consumo, Respuesta final) con ✓ ✗ ⏳ ⚠ en la etiqueta; las de fases no pedidas no aparecen. Cada pestaña de fase empieza con una cabecera (estado en palabras, agente, intentos, duración, créditos) y el detalle técnico (contrato, checks, intentos, respuesta) va plegado al final. Cinco chips en el encabezado. Abre en la pestaña de lo que está pasando |
 | r8 | Dashboard más gráfico y profesional | ✅ **Pruebas y cobertura:** anillos de pruebas que pasan, cobertura de lo cambiado (con marca del mínimo) y total; plan frente a resultado en barras; sello «verificado por el pipeline»; criterios en tarjetas con barra de reparto; cobertura por clase en barras. **Code review:** veredicto grande, cifras (para corregir, sugerencias, falsos positivos, archivos), checks en rojo explicados, hallazgos por archivo con «cómo corregirlo» y «qué revisó». **Aceptación y PR:** pasos (fases → prueba funcional → aceptada → PR), progreso, criterio en Gherkin con Dado/Cuando/Entonces y valores (placas) resaltados, botones segmentados y tarjeta de PR con ramas origen → destino y vista previa de la descripción. **Respuesta final:** fichas de resumen y Markdown con formato. También la respuesta de cada agente |
 
-## 0b. 🚨 URGENTE: agente de pruebas manuales con evidencia (backend + frontend) ⏳ propuesta aprobada, sin implementar
+## 0b. 🚨 URGENTE: agente de pruebas manuales con evidencia (backend + frontend) ✅ hecho (fase F9, agente `probador`, MCP `pdd-pruebas`)
+**Uso:**
+1. Una vez: `cd mcp\pdd-pruebas; pnpm install` y `pdd instalar` (registra el MCP en Copilot CLI y VS Code).
+2. En el proyecto: `pdd pruebas init` y llenar `.pipeline-de-desarrollo/.env`, `datos.yml` (tablas/columnas que puede leer) y `datos-prueba.yml` (placas, usuarios…).
+3. `pdd navegador` abre Edge/Chrome/Brave con perfil propio: inicias sesión tú; el agente nunca ve credenciales.
+4. Pedirle al orquestador «pruebas manuales» (o se agrega sola tras implementar si existe el `.env`).
+5. Evidencia en la pestaña «Pruebas manuales» (capturas, peticiones, consultas, veredicto por criterio) y como sugerencia en «Aceptación y PR». El PR no sale si F9 no pasó.
+
 Objetivo: que un agente pruebe cada criterio de aceptación **como lo haría una persona** (llamando al backend y usando
 el frontend), con datos reales de prueba (p. ej. placas en GR), y deje evidencia: qué probó, con qué dato, qué respondió y
 si el criterio se cumple. Base para la aceptación manual (r5), que sigue siendo del usuario.
@@ -249,7 +256,7 @@ Idea original:
 - `pdd verificar`, consumo de tokens (1), panel de control (2b), revisor F8 (4), work item y PR a Azure DevOps (5).
 
 ### 🔴 Crítico: bloquea el uso real o deja resultados incorrectos
-0. 🚨 **URGENTE: agente de pruebas manuales con evidencia (0b):** backend y frontend con Chrome, Edge o Brave, PostgreSQL de solo lectura acotado por `datos.yml`, datos de prueba del usuario y evidencia por criterio. Propuesta aprobada, sin implementar.
+0. ✅ **Agente de pruebas manuales con evidencia (0b):** backend y frontend con Chrome, Edge o Brave, PostgreSQL de solo lectura acotado por `datos.yml`, datos de prueba del usuario y evidencia por criterio. Falta probarlo en una corrida real de GR.
 1. ✅ **Publicar los arreglos pendientes** (API `7.1-preview`, validación del PAT, organización por defecto, entrada oculta del PAT).
 2. ✅ **Fases sin desfases (7b, parte "todo conectado"):**
    - si Copilot pasa la fase a segundo plano, el aviso ya no la cierra: la cierra el `subagentStop` real y el pipeline le avisa al orquestador;

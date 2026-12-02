@@ -6,7 +6,7 @@ import { FASES } from '../lib/fases.mjs';
 
 const proyecto = path.resolve('/tmp/proy');
 
-function corrida(autonomia = 'supervisado', omitidas = ['F4', 'F7', 'F8']) {
+function corrida(autonomia = 'supervisado', omitidas = ['F4', 'F7', 'F8', 'F9']) {
   const config = {
     general: { autonomia, coberturaMinima: 80, reintentosMaximos: 2 },
     fases: FASES.map((f) => ({ id: f.id, agente: omitidas.includes(f.id) ? null : `ag-${f.id}`, omitida: omitidas.includes(f.id), motivo: '' })),
@@ -33,13 +33,13 @@ test('las fases van en orden y la implementación exige aprobar el plan en el ch
 });
 
 test('solo las fases pedidas: sin plan no hay aprobación y sin código no se habla de PR', () => {
-  const e = corrida('supervisado', ['F3', 'F4', 'F5', 'F7', 'F8']);
+  const e = corrida('supervisado', ['F3', 'F4', 'F5', 'F7', 'F8', 'F9']);
   assert.ok(puedeIniciar(e, 'F6', 'ag-F6').ok);
   iniciarFase(e, 'F6', 'ag-F6');
   const sig = cerrarFase(e, 'F6', {}, ok);
   assert.equal(e.estado, 'lista_para_cierre');
   assert.match(sig, /pull request se revisa y se aprueba en el dashboard/);
-  const solo = corrida('supervisado', ['F4', 'F5', 'F6', 'F7', 'F8']);
+  const solo = corrida('supervisado', ['F4', 'F5', 'F6', 'F7', 'F8', 'F9']);
   iniciarFase(solo, 'F3', 'ag-F3');
   assert.doesNotMatch(cerrarFase(solo, 'F3', {}, ok), /pull request|aprobar_plan/);
   assert.equal(solo.estado, 'lista_para_cierre');

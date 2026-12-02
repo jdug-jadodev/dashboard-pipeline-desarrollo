@@ -1,0 +1,1 @@
+{"name":"pdd-pruebas","private":true,"type":"module","description":"MCP de pruebas manuales del pipeline-de-desarrollo","dependencies":{"pg":"^8.23.1","playwright-core":"^1.65.2"}}

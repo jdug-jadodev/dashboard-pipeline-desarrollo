@@ -7,6 +7,7 @@ import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
 import { instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
 import { evidenciaCriterios, prepararCarpetas } from '../lib/verificar.mjs';
 import { diff } from '../lib/git.mjs';
+import { consolidar, leerRegistro } from '../lib/pruebas-manuales.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
@@ -169,6 +170,9 @@ function cerrar(estado, faseId, respuesta, contrato) {
       Object.assign(contrato.data, evidenciaCriterios({ ...estado, contratos: { ...estado.contratos, F6: contrato } }, (Date.parse(f.inicio) || Date.now()) - 2000));
     } catch { /* sin reportes legibles: queda el mapeo del agente */ }
   }
+  if (faseId === 'F9' && contrato?.data && typeof contrato.data === 'object') {
+    try { consolidar(estado.proyecto, estado.runId, contrato); } catch { /* sin registro: quedan los casos del agente */ }
+  }
   const ev = evaluar(faseId, contrato, generalDe(estado), { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
   const sig = cerrarFase(estado, faseId, contrato, ev);
   guardarContrato(estado, faseId, contrato, respuesta);
@@ -199,6 +203,13 @@ function cerrarPorEntorno(estado, faseId, respuesta) {
 // Copilot CLI pasa a segundo plano un subagente "sync" que tarda; la herramienta devuelve un aviso, no el resultado.
 const RE_SEGUNDO_PLANO = /moved to background|running in the background|agent is (still )?(actively )?working/i;
 const esSegundoPlano = (texto) => RE_SEGUNDO_PLANO.test(texto) && !/```pipeline-de-desarrollo/.test(texto);
+
+// Las pruebas manuales se validan contra lo que de verdad registraron las herramientas del MCP pdd-pruebas.
+function opcionesValidar(estado, faseId) {
+  const o = { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) };
+  if (faseId === 'F9') o.registro = leerRegistro(estado.proyecto, estado.runId);
+  return o;
+}
 
 function contratoFinal(faseId, respuesta, opciones) {
   const { contrato, error } = extraer(respuesta);
@@ -405,7 +416,7 @@ function subagentStop(p, ctx) {
     ctx.extra.motivo = entorno.motivo;
     return { modifiedResponse: `${respuesta}\n\n---\n[pipeline-de-desarrollo] ${entorno.texto}` };
   }
-  const { contrato, faltan } = contratoFinal(faseId, respuesta, { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
+  const { contrato, faltan } = contratoFinal(faseId, respuesta, opcionesValidar(estado, faseId));
   if (Array.isArray(contrato?.data?.preguntas) && contrato.data.preguntas.length) ctx.extra.preguntas = contrato.data.preguntas.slice(0, 30);
   const f = estado.fases[faseId];
   if (faltan.length && f.bloqueos < 2) {
@@ -472,7 +483,7 @@ function postToolUse(p, ctx) {
       Object.assign(ctx.extra, { decision: 'sin-escritura', motivo: entorno.motivo });
       return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] ${entorno.texto}` });
     }
-    const { contrato } = contratoFinal(faseId, texto);
+    const { contrato } = contratoFinal(faseId, texto, opcionesValidar(estado, faseId));
     const { ev, texto: sig } = cerrar(estado, faseId, texto, contrato);
     ctx.extra.decision = ev.resultado;
     return salidaVsCode('postToolUse', { additionalContext: `[pipeline-de-desarrollo] ${sig}` });

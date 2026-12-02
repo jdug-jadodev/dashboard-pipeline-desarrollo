@@ -15,6 +15,7 @@ import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultim
 import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { crearPlantillas } from '../lib/pruebas-manuales.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
 const EVENTOS_HERRAMIENTA = new Set(['preToolUse', 'postToolUse', 'postToolUseFailure']);
@@ -345,14 +346,111 @@ async function instalar(o) {
     fs.writeFileSync(path.join(dirAgentes, a), texto);
     instalados.push(a);
   }
-  console.log(`Hooks: ${path.join(dirHooks, ARCHIVO_HOOK)}\nAgentes: ${instalados.map((a) => path.join(dirAgentes, a)).join(', ')}\nReinicia Copilot CLI / recarga VS Code para que tome los cambios.`);
+  const mcps = registrarMcp();
+  console.log(`Hooks: ${path.join(dirHooks, ARCHIVO_HOOK)}\nAgentes: ${instalados.map((a) => path.join(dirAgentes, a)).join(', ')}\nMCP ${MCP}: ${mcps.join(', ') || '(no registrado)'}\nReinicia Copilot CLI / recarga VS Code para que tome los cambios.`);
 }
 
 function desinstalar() {
   const home = copilotHome();
   fs.rmSync(path.join(home, 'hooks', ARCHIVO_HOOK), { force: true });
   for (const a of fs.readdirSync(path.join(RAIZ, 'agents')).filter((x) => x.endsWith('.agent.md'))) fs.rmSync(path.join(home, 'agents', a), { force: true });
-  console.log('Hooks y agentes de pipeline-de-desarrollo eliminados (los datos en ~/.pipeline-de-desarrollo se conservan).');
+  for (const r of registrosMcp()) {
+    const j = leerJson(r.archivo);
+    if (j?.[r.clave]?.[MCP]) { delete j[r.clave][MCP]; fs.writeFileSync(r.archivo, `${JSON.stringify(j, null, 2)}\n`); }
+  }
+  console.log('Hooks, agentes y MCP de pipeline-de-desarrollo eliminados (los datos en ~/.pipeline-de-desarrollo se conservan).');
+}
+
+// ---- Pruebas manuales (MCP pdd-pruebas) ----
+
+const MCP = 'pdd-pruebas';
+const servidorMcp = () => path.join(RAIZ, 'mcp', MCP, 'server.mjs');
+
+// Copilot CLI (~/.copilot/mcp-config.json) y VS Code (mcp.json del usuario, si VS Code está instalado).
+function registrosMcp() {
+  const r = [{ archivo: path.join(copilotHome(), 'mcp-config.json'), clave: 'mcpServers', entrada: { type: 'local', command: process.execPath, args: [servidorMcp()], tools: ['*'] } }];
+  const code = process.env.APPDATA ? path.join(process.env.APPDATA, 'Code', 'User') : path.join(os.homedir(), '.config', 'Code', 'User');
+  if (fs.existsSync(code)) r.push({ archivo: path.join(code, 'mcp.json'), clave: 'servers', entrada: { type: 'stdio', command: process.execPath, args: [servidorMcp()] } });
+  return r;
+}
+
+function registrarMcp() {
+  const hechos = [];
+  for (const r of registrosMcp()) {
+    let j = {};
+    if (fs.existsSync(r.archivo)) {
+      j = leerJson(r.archivo);
+      if (!j) { console.log(`⚠ ${r.archivo} no es JSON válido (¿tiene comentarios?): agrega a mano "${MCP}" en "${r.clave}".`); continue; }
+    }
+    j[r.clave] = { ...(j[r.clave] ?? {}), [MCP]: r.entrada };
+    fs.mkdirSync(path.dirname(r.archivo), { recursive: true });
+    fs.writeFileSync(r.archivo, `${JSON.stringify(j, null, 2)}\n`);
+    hechos.push(r.archivo);
+  }
+  if (!fs.existsSync(path.join(RAIZ, 'mcp', MCP, 'node_modules'))) console.log(`⚠ Faltan dependencias del MCP: cd "${path.join(RAIZ, 'mcp', MCP)}"; pnpm install`);
+  return hechos;
+}
+
+function envPruebas(proyecto) {
+  const archivo = path.join(proyecto, '.pipeline-de-desarrollo', '.env');
+  if (!fs.existsSync(archivo)) return null;
+  const env = {};
+  for (const l of fs.readFileSync(archivo, 'utf8').split(/\r?\n/)) {
+    const m = l.match(/^\s*([A-Z0-9_]+)\s*=\s*(.*)$/);
+    if (m) env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+  }
+  return env;
+}
+
+function rutaNavegador(env) {
+  if (env.NAVEGADOR_RUTA) return fs.existsSync(env.NAVEGADOR_RUTA) ? env.NAVEGADOR_RUTA : null;
+  const pf = [process.env['ProgramFiles(x86)'], process.env.ProgramFiles, process.env.LOCALAPPDATA].filter(Boolean);
+  const rel = {
+    edge: ['Microsoft\\Edge\\Application\\msedge.exe'],
+    chrome: ['Google\\Chrome\\Application\\chrome.exe'],
+    brave: ['BraveSoftware\\Brave-Browser\\Application\\brave.exe'],
+  };
+  const orden = [String(env.NAVEGADOR || 'edge').toLowerCase(), 'edge', 'chrome', 'brave'];
+  for (const n of orden) for (const r of rel[n] ?? []) for (const base of pf) {
+    const c = path.join(base, r);
+    if (fs.existsSync(c)) return c;
+  }
+  return null;
+}
+
+function pruebasCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  if (o._[1] !== 'init') {
+    const env = envPruebas(proyecto);
+    console.log(env
+      ? `Pruebas manuales configuradas en ${path.join(proyecto, '.pipeline-de-desarrollo')}\n  API_URL=${env.API_URL || '(vacío)'}  FRONT_URL=${env.FRONT_URL || '(vacío)'}  BD=${env.BD_HOST ? `${env.BD_HOST}/${env.BD_NOMBRE}` : '(sin base de datos)'}`
+      : 'Uso: pdd pruebas init   crea .env, datos.yml y datos-prueba.yml en .pipeline-de-desarrollo/ (excluido de git)');
+    return;
+  }
+  const creadas = crearPlantillas(proyecto);
+  excluirDeGit(proyecto);
+  console.log([
+    creadas.length ? `Creados:\n${creadas.map((c) => `  ${c}`).join('\n')}` : 'Las plantillas ya existían (no se sobrescribieron).',
+    '',
+    '1. Llena .env (URLs, auth y un usuario de BD de SOLO lectura). El agente no lo lee: solo el MCP.',
+    '2. En datos.yml define qué tablas/columnas puede consultar.',
+    '3. En datos-prueba.yml deja las placas/datos que puede usar.',
+    '4. pdd navegador  → abre el navegador de pruebas; inicia sesión tú y déjalo abierto.',
+  ].join('\n'));
+}
+
+function navegadorCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const env = envPruebas(proyecto);
+  if (!env) { console.log('Primero: pdd pruebas init (y llena .pipeline-de-desarrollo/.env)'); process.exitCode = 1; return; }
+  const exe = rutaNavegador(env);
+  if (!exe) { console.log('No encontré Edge, Chrome ni Brave. Pon la ruta en NAVEGADOR_RUTA del .env.'); process.exitCode = 1; return; }
+  const puerto = Number(env.NAVEGADOR_PUERTO) || 9333;
+  const perfil = path.join(os.homedir(), '.pipeline-de-desarrollo', 'navegador', crypto.createHash('sha1').update(proyecto.toLowerCase()).digest('hex').slice(0, 10));
+  fs.mkdirSync(perfil, { recursive: true });
+  const args = [`--remote-debugging-port=${puerto}`, '--remote-debugging-address=127.0.0.1', `--user-data-dir=${perfil}`, '--no-first-run', '--no-default-browser-check', env.FRONT_URL || 'about:blank'];
+  spawn(exe, args, { detached: true, stdio: 'ignore' }).unref();
+  console.log(`🌐 ${path.basename(exe)} abierto para pruebas (puerto ${puerto}, perfil propio).\nInicia sesión en ${env.FRONT_URL || 'la aplicación'} y déjalo abierto: el agente probador lo usa como tú.`);
 }
 
 async function servidorCmd() {
@@ -496,7 +594,7 @@ async function prCmd(o) {
   try {
     await servidorArriba();
     const pr = await crearPrCorrida(e, { destino: o.destino, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos });
-    const ev = { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'F9', pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
+    const ev = { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
     await (e.sessionId ? publicar(ev) : enviar(ev));
     console.log(`✓ PR #${pr.id} ${pr.existente ? 'ya existía' : 'creado'}: ${pr.origen} → ${pr.destino}\n${pr.url}`);
   } catch (err) {
@@ -534,7 +632,7 @@ async function escrituraCmd(o) {
 }
 
 const AYUDA = `pdd <comando>
-  iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision; sin --fases van todas) (--item lee el work item de Azure DevOps)
+  iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; sin --fases van todas) (--item lee el work item de Azure DevOps)
   estado [--json]          fases y resultado de la corrida actual
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
@@ -546,11 +644,13 @@ const AYUDA = `pdd <comando>
   detectar                 lista agentes y la configuración resuelta
   azure conectar|estado|olvidar [--org <org>]   PAT de Azure DevOps (se guarda cifrado con DPAPI)
   item <n> [--json]        muestra un work item (HU, HT, bug, tarea…) de Azure DevOps
+  pruebas init             plantillas de pruebas manuales (.env, datos.yml, datos-prueba.yml) en .pipeline-de-desarrollo/
+  navegador                abre Edge/Chrome/Brave de pruebas (perfil propio) para que inicies sesión y el agente lo use
   servidor                 levanta el servidor en primer plano
-  instalar [--completo]    hooks y agente en ~/.copilot (--completo registra también lecturas; más lento)
-  desinstalar              quita hooks y agente de ~/.copilot`;
+  instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
+  desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];
