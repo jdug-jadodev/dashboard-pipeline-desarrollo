@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
-import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
+import { activa, agregarFases, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
@@ -147,6 +147,52 @@ async function iniciar(o) {
     '',
     `Marcador: cada delegación debe empezar con ${marcador(runId, 'FX')} (FX = fase) y usar mode "sync".`,
     siguiente(estado),
+  ].join('\n'));
+}
+
+async function agregarCmd(o) {
+  if (typeof o.fases !== 'string') {
+    console.log('Uso: pdd agregar --fases <claves separadas por coma> [--corrida <id>]\n  Suma fases a la corrida actual sin perder lo hecho, p. ej.: pdd agregar --fases pruebas-manuales');
+    process.exitCode = 1;
+    return;
+  }
+  const e = cargar(o);
+  if (!e) return;
+  const proyecto = e.proyecto;
+  const cfg = resolver(proyecto, { preferido: o.preferir || 'claude' });
+  const pedidas = seleccionarFases(cfg.fases, o.fases);
+  const existentes = FASES.filter((d) => e.fases[d.id] && !e.fases[d.id].omitida && e.fases[d.id].estado !== 'omitida').map((d) => d.clave);
+  const sel = seleccionarFases(cfg.fases, [o.fases, ...existentes].join(','));
+  const errores = [
+    ...pedidas.errores.filter((x) => x.startsWith('no conozco')),
+    ...sel.errores.filter((x) => !x.startsWith('no conozco')),
+    ...cfg.errores.filter((x) => (pedidas.pedidas ?? []).some((id) => x.startsWith(`${id} `))),
+  ];
+  const r = errores.length ? { errores } : agregarFases(e, cfg.fases.filter((f) => (pedidas.pedidas ?? []).includes(f.id)));
+  if (r.errores.length) {
+    console.log(`No pude agregar las fases a la corrida ${e.runId}:\n- ${r.errores.join('\n- ')}`);
+    process.exitCode = 1;
+    return;
+  }
+  const actual = cargarActual(proyecto);
+  if (actual && actual.runId !== e.runId && activa(actual)) {
+    actual.estado = 'interrumpida';
+    actual.motivo = `se retomó la corrida ${e.runId}`;
+    guardar(actual);
+    registrarCorrida({ runId: actual.runId, proyecto, estado: actual.estado, actualizada: actual.actualizada });
+  }
+  guardar(e);
+  registrarCorrida({ runId: e.runId, proyecto, estado: e.estado, actualizada: e.actualizada });
+  await servidorArriba();
+  await enviar({ evento: 'fasesAgregadas', t: e.actualizada, sesion: e.sessionId, corrida: e.runId, proyecto, fases: r.agregadas });
+  console.log([
+    `Corrida ${e.runId} (${e.requerimiento || 'sin título'}): agregué ${r.agregadas.map((id) => `${id} · ${FASES.find((d) => d.id === id).nombre} (${e.fases[id].agente})`).join(', ')}.`,
+    'Lo que ya pasó se conserva. El PR queda bloqueado hasta que pasen las fases agregadas.',
+    ...(e.aceptacion ? ['La aceptación que ya registró el usuario se conserva; puede registrarla de nuevo en el dashboard con la evidencia nueva.'] : []),
+    `Dashboard: ${url(e.runId)}`,
+    '',
+    `Marcador: cada delegación debe empezar con ${marcador(e.runId, 'FX')} (FX = fase) y usar mode "sync".`,
+    siguiente(e),
   ].join('\n'));
 }
 
@@ -634,6 +680,7 @@ async function escrituraCmd(o) {
 const AYUDA = `pdd <comando>
   iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; sin --fases van todas) (--item lee el work item de Azure DevOps)
   estado [--json]          fases y resultado de la corrida actual
+  agregar --fases <claves> [--corrida <id>]   suma fases a la corrida (p. ej. pruebas-manuales) sin perder lo hecho
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
@@ -650,7 +697,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

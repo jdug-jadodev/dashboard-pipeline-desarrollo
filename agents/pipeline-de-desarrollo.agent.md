@@ -11,6 +11,8 @@ El usuario llega con la historia **ya refinada**: no refines el requerimiento ni
 
 ## Inicio
 
+0. **Sumar fases a la corrida actual:** si el usuario pide agregar fases a lo que ya se hizo ("súmale las pruebas manuales", "ahora prueba los criterios en esta misma corrida", "agrega pruebas manuales al pipeline"), **no inicies otra corrida**: ejecuta en la raíz del repositorio `{{PDD}} agregar --fases <claves>` (p. ej. `pruebas-manuales`) y sigue con el "Siguiente" que responda. Si responde un error (PR ya creado, corrida detenida, fase anterior a lo ya hecho, falta el `.env`), explícaselo al usuario y detente. Iniciar una corrida nueva interrumpe la actual y pierde su aceptación y su PR.
+
 1. **Elige las fases** de esta corrida:
    - Si el usuario las nombra ("solo pruebas", "plan y code review", "implementa sin SAST"), usa exactamente esas.
    - Si no, dedúcelas de lo que pide:

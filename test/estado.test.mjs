@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
+import { agregarFases, crearCorrida, puedeIniciar, iniciarFase, cerrarFase, aprobar, rechazarPlan, detenerPorUsuario, siguiente, permisoEdicion, permisoComando, esAfirmativo, esNegativo, comentarioDe } from '../lib/estado.mjs';
 import { FASES } from '../lib/fases.mjs';
 
 const proyecto = path.resolve('/tmp/proy');
@@ -121,4 +121,24 @@ test('reconoce aprobaciones y negaciones', () => {
   for (const t of ['no', 'User responded: {"aprobar_plan": false, "comentario": "falta el log"}', 'cambia el plan']) assert.ok(esNegativo(t), t);
   assert.equal(esNegativo('sí'), false);
   assert.equal(comentarioDe('User responded: {"aprobar_plan": false, "comentario": "falta el log"}'), 'falta el log');
+});
+
+test('agregar fases a una corrida lista para cierre conserva lo hecho y bloquea fases anteriores', () => {
+  const e = corrida();
+  for (const id of ['F3', 'F5', 'F6']) e.fases[id].estado = 'ok';
+  e.estado = 'lista_para_cierre';
+  delete e.fases.F9;
+  const f9 = { id: 'F9', nombre: 'Pruebas manuales', agente: 'probador', origen: 'usuario', omitida: false, motivo: '' };
+  assert.match(agregarFases(e, [{ ...f9, omitida: true, motivo: 'falta .env' }]).errores[0], /falta \.env/);
+  assert.match(agregarFases(e, [{ id: 'F4', nombre: 'Seguridad del plan', agente: 'x', omitida: false }]).errores[0], /va antes de F6/);
+  const r = agregarFases(e, [f9]);
+  assert.deepEqual(r, { errores: [], agregadas: ['F9'] });
+  assert.equal(e.estado, 'en_curso');
+  assert.equal(e.fases.F5.estado, 'ok');
+  assert.equal(puedeIniciar(e, 'F9', 'probador').ok, true);
+  assert.match(siguiente(e), /F9 · Pruebas manuales a probador/);
+  assert.match(agregarFases(e, [f9]).errores[0], /ya está en la corrida/);
+  e.fases.F9.estado = 'omitida';
+  e.pr = { url: 'https://dev.azure.com/pr/1' };
+  assert.match(agregarFases(e, [f9]).errores[0], /PR/);
 });

@@ -889,6 +889,7 @@ function lineaEvento(ev) {
     case 'sessionStart': color = '#a78bfa'; titulo = 'Inicio de sesión'; det = ev.prompt ?? ''; break;
     case 'userPromptSubmitted': color = '#a78bfa'; titulo = ev.padre ? `📨 Instrucciones a ${ev.agente ?? 'subagente'}` : '👤 Prompt del usuario'; det = ev.prompt ?? ''; break;
     case 'corridaIniciada': color = '#38bdf8'; titulo = `▶ Corrida ${ev.corrida} iniciada`; break;
+    case 'fasesAgregadas': color = '#38bdf8'; titulo = `➕ Fases agregadas a la corrida: ${(ev.fases ?? []).join(', ')}`; break;
     case 'verificacionIniciada': color = '#38bdf8'; titulo = `🛠 El pipeline verifica ${ev.fase}`; det = ev.comando ?? ''; break;
     case 'verificacion': color = ev.decision === 'ok' ? '#22c55e' : ev.decision === 'entorno' ? '#f59e0b' : '#ef4444'; titulo = `${ev.decision === 'ok' ? '✔' : ev.decision === 'entorno' ? '⚠' : '✗'} Verificación ${ev.fase}: ${ev.motivo ?? ''}`; det = [ev.comando, ev.resultado].filter(Boolean).join('\n'); break;
     case 'preToolUse':
