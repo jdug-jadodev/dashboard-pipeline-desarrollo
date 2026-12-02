@@ -20,6 +20,55 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 | r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | 🟡 pestaña «Aceptación y PR»: antes del PR pruebas tú la funcionalidad criterio por criterio (✔ funciona / ✗ no funciona → para revisión y solución / ⏭ después, con nota obligatoria si no es ✔). Se ve junto al resultado de las pruebas automáticas de cada criterio. Queda en `runs/<runId>/aceptacion.json` y `.md` y como tabla en la descripción del PR. Sin aceptación o con algún ✗ el PR queda bloqueado (también por `pdd pr`) |
 | r6 | Revisor configurable por proyecto (criterios fáciles de cambiar para otros proyectos) | |
 | r7 | Dashboard con menos información y más claro | ✅ sin los cuadros de fases de arriba; pestañas en orden de trabajo (Plan de implementación, **Implementación**, Conversación, Línea de tiempo, Archivos tocados, Pruebas y cobertura, Seguridad, Code review, Aceptación y PR, Consumo, Respuesta final) con ✓ ✗ ⏳ ⚠ en la etiqueta; las de fases no pedidas no aparecen. Cada pestaña de fase empieza con una cabecera (estado en palabras, agente, intentos, duración, créditos) y el detalle técnico (contrato, checks, intentos, respuesta) va plegado al final. Cinco chips en el encabezado. Abre en la pestaña de lo que está pasando |
+| r8 | Dashboard más gráfico y profesional | ✅ **Pruebas y cobertura:** anillos de pruebas que pasan, cobertura de lo cambiado (con marca del mínimo) y total; plan frente a resultado en barras; sello «verificado por el pipeline»; criterios en tarjetas con barra de reparto; cobertura por clase en barras. **Code review:** veredicto grande, cifras (para corregir, sugerencias, falsos positivos, archivos), checks en rojo explicados, hallazgos por archivo con «cómo corregirlo» y «qué revisó». **Aceptación y PR:** pasos (fases → prueba funcional → aceptada → PR), progreso, criterio en Gherkin con Dado/Cuando/Entonces y valores (placas) resaltados, botones segmentados y tarjeta de PR con ramas origen → destino y vista previa de la descripción. **Respuesta final:** fichas de resumen y Markdown con formato. También la respuesta de cada agente |
+
+## 0b. 🚨 URGENTE: agente de pruebas manuales con evidencia (backend + frontend) ⏳ propuesta aprobada, sin implementar
+Objetivo: que un agente pruebe cada criterio de aceptación **como lo haría una persona** (llamando al backend y usando
+el frontend), con datos reales de prueba (p. ej. placas en GR), y deje evidencia: qué probó, con qué dato, qué respondió y
+si el criterio se cumple. Base para la aceptación manual (r5), que sigue siendo del usuario.
+
+**Fase nueva «Pruebas manuales»** (`pruebas-manuales: probador` en la config, agente cambiable)
+- Va después de Pruebas (unitarias) y antes de «Aceptación y PR». Solo corre si se pide o si el orquestador la deduce.
+- Por cada criterio: arma el caso (dato, pasos, resultado esperado), lo ejecuta en backend y/o frontend y lo marca
+  **cumple / no cumple / bloqueado** con el motivo.
+
+**Configuración** (en el proyecto, `.pipeline-de-desarrollo/`, excluida de git automáticamente)
+- `.env`: URL del backend y del frontend, conexión a PostgreSQL, `NAVEGADOR`, `NAVEGADOR_RUTA` y la lista de hosts permitidos.
+- `datos.yml`: tablas y columnas que el agente puede leer, columnas a enmascarar y máximo de filas.
+- `datos-prueba.yml`: datos que deja el usuario por caso (p. ej. `ABC123: vigente`, `XYZ987: vencida`).
+
+**Secretos**
+- El `.env` solo lo leen las herramientas del servidor MCP, nunca el modelo. Un hook le bloquea al agente leer `.env` y usar
+  `psql` o clientes de base de datos por terminal.
+- La evidencia se guarda con los secretos enmascarados (`***`).
+- Solo se llaman los hosts de la lista del `.env` (DEV/QA), así que producción queda bloqueada.
+
+**Herramientas: servidor MCP local `pdd-pruebas`** (dependencias aisladas ahí; el resto del pipeline sigue sin dependencias)
+- `api`: GET, POST, PUT y PATCH. **DELETE bloqueado en la herramienta.** Guarda la petición y la respuesta como evidencia.
+- `navegador`: Chrome, Edge o Brave, o cualquier navegador basado en Chromium con `NAVEGADOR_RUTA`. Firefox no.
+  - `pdd navegador` abre el navegador elegido con un **perfil dedicado** del pipeline y `--remote-debugging-port`, solo local.
+    Si no se indica uno, usa el primero instalado.
+  - El usuario hace login y deja la pantalla lista. La sesión queda guardada en el perfil y el agente se conecta a esa ventana.
+    No maneja contraseñas ni MFA.
+  - El perfil dedicado se debe a que Chrome y Edge recientes no permiten el control remoto del perfil personal, y además
+    así el agente no ve pestañas, contraseñas ni cookies personales.
+  - Navega, llena formularios y toma una captura por paso. Si la sesión expira, el caso queda «bloqueado: sesión vencida»
+    y suena la alarma.
+  - Librería: `playwright-core` (no descarga navegadores). Plan B si no se puede instalar: CDP directo, sin dependencias.
+- `consulta_bd`: PostgreSQL de **solo lectura**, en 4 capas:
+  1. un usuario de base de datos con permisos solo de SELECT, que crea el usuario (esta es la garantía real);
+  2. cada consulta corre en `BEGIN READ ONLY`, con `statement_timeout` y límite de filas;
+  3. solo pasan las tablas y columnas de `datos.yml`, y las sensibles se enmascaran;
+  4. un validador acepta una sola sentencia SELECT.
+  - Sirve para buscar placas o datos que falten y para ajustar las pruebas. Cada consulta queda en la evidencia.
+  - Driver: `pg`.
+
+**Evidencia y dashboard**
+- Queda en `runs/<runId>/pruebas-manuales/`: un `.md` por criterio con pasos, petición y respuesta, capturas `.png`, consultas
+  usadas y veredicto.
+- Nueva pestaña «Pruebas manuales» con una tarjeta por criterio.
+- En «Aceptación y PR» deja sugerida la respuesta de cada criterio, pero **firma el usuario**.
+- El resumen va en la descripción del PR.
 
 ## 1. Consumo de tokens y créditos por fase ✅ hecho
 
@@ -200,6 +249,7 @@ Idea original:
 - `pdd verificar`, consumo de tokens (1), panel de control (2b), revisor F8 (4), work item y PR a Azure DevOps (5).
 
 ### 🔴 Crítico: bloquea el uso real o deja resultados incorrectos
+0. 🚨 **URGENTE: agente de pruebas manuales con evidencia (0b):** backend y frontend con Chrome, Edge o Brave, PostgreSQL de solo lectura acotado por `datos.yml`, datos de prueba del usuario y evidencia por criterio. Propuesta aprobada, sin implementar.
 1. ✅ **Publicar los arreglos pendientes** (API `7.1-preview`, validación del PAT, organización por defecto, entrada oculta del PAT).
 2. ✅ **Fases sin desfases (7b, parte "todo conectado"):**
    - si Copilot pasa la fase a segundo plano, el aviso ya no la cierra: la cierra el `subagentStop` real y el pipeline le avisa al orquestador;
@@ -215,8 +265,8 @@ Idea original:
 8. **Reducir el contexto del orquestador** (34 % del costo).
 
 ### 🟡 Medio: calidad y presentación
-9. **Interfaz más profesional (9)** — 🟡 primer paso hecho (r7: pestañas claras, sin cuadros).
-10. **Respuesta final visual con estilos amables (3)**.
+9. **Interfaz más profesional (9)** — 🟡 r7 (pestañas claras) y r8 (gráficos en Pruebas, Code review, Aceptación y PR y Respuesta final) hechos; faltan Plan, Implementación y Seguridad.
+10. ✅ **Respuesta final visual con estilos amables (3)**: fichas de resumen y Markdown con formato (títulos, tablas, listas, código).
 11. **Plantilla de `criterios-pr.md`** por proyecto (4, pendiente).
 
 ### 🟢 Básico: comodidad

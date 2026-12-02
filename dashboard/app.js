@@ -365,6 +365,122 @@ function paneImpl(e) {
   return html;
 }
 
+// ---------- piezas gráficas ----------
+
+const dir = (p) => String(p ?? '').replace(/[\\/][^\\/]*$/, '');
+const verde = '#22c55e';
+const rojo = '#ef4444';
+const ambar = '#f59e0b';
+const colorCob = (v, min) => (v >= min ? verde : v >= min - 10 ? ambar : rojo);
+const num = (n) => Number(n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 1 });
+
+// Anillo de progreso en SVG; `minimo` dibuja la marca del umbral.
+function dona(pct, { color = '#38bdf8', tam = 108, grosor = 11, centro, sub, minimo } = {}) {
+  const m = tam / 2;
+  const r = (tam - grosor) / 2 - 3;
+  const c = 2 * Math.PI * r;
+  const v = Math.max(0, Math.min(100, Number(pct) || 0));
+  let marca = '';
+  if (minimo != null) {
+    const a = (minimo / 100) * 2 * Math.PI - Math.PI / 2;
+    const p = (d) => [m + d * Math.cos(a), m + d * Math.sin(a)].map((x) => x.toFixed(1));
+    const [x1, y1] = p(r - grosor / 2 - 2);
+    const [x2, y2] = p(r + grosor / 2 + 2);
+    marca = `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="#f8fafc" stroke-width="2.5" stroke-linecap="round"><title>Mínimo ${minimo}%</title></line>`;
+  }
+  const arco = v ? `<circle cx="${m}" cy="${m}" r="${r}" fill="none" stroke="${color}" stroke-width="${grosor}" stroke-linecap="round" stroke-dasharray="${((c * v) / 100).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 ${m} ${m})"/>` : '';
+  return `<div class="dona" style="width:${tam}px;height:${tam}px"><svg viewBox="0 0 ${tam} ${tam}" width="${tam}" height="${tam}"><circle cx="${m}" cy="${m}" r="${r}" fill="none" stroke="#1e293b" stroke-width="${grosor}"/>${arco}${marca}</svg><div class="dona-c"><b>${centro ?? `${num(v)}%`}</b>${sub ? `<span>${esc(sub)}</span>` : ''}</div></div>`;
+}
+
+// Tarjeta de métrica: gráfico + título + detalle (HTML ya escapado por quien llama).
+const metrica = (grafico, titulo, detalle, clase = '') => `<div class="met ${clase}">${grafico}<div class="met-t"><b>${titulo}</b>${detalle ? `<span>${detalle}</span>` : ''}</div></div>`;
+
+// Barra horizontal con etiqueta, valor y marca del mínimo.
+const fila = (etiqueta, v, min, color) => `<div class="hb"><span class="hb-l" title="${esc(etiqueta)}">${esc(etiqueta)}</span><span class="hb-b"><i style="width:${Math.min(100, v)}%;background:${color}"></i>${min != null ? `<em style="left:${min}%" title="Mínimo ${min}%"></em>` : ''}</span><b>${num(v)}%</b></div>`;
+
+// Barra segmentada con leyenda: partes = [[cantidad, color, etiqueta]].
+function reparto(partes) {
+  const total = partes.reduce((s, [n]) => s + n, 0);
+  if (!total) return '';
+  return `<div class="seg-bar">${partes.filter(([n]) => n).map(([n, c, t]) => `<i style="flex:${n};background:${c}" title="${esc(t)}: ${n}"></i>`).join('')}</div><div class="leyenda">${partes.map(([n, c, t]) => `<span${n ? '' : ' class="cero"'}><i style="background:${c}"></i>${esc(t)} <b>${n}</b></span>`).join('')}</div>`;
+}
+
+const cifra = (n, titulo, sub, clase) => `<div class="cif ${clase}"><b>${n}</b><span>${esc(titulo)}</span>${sub ? `<em>${esc(sub)}</em>` : ''}</div>`;
+
+// Tarjeta de veredicto: clase ok | mal | curso | espera.
+const veredicto = (clase, icono, titulo, texto = '') => `<div class="hero ${clase}"><div class="hero-ic">${icono}</div><div><div class="hero-t">${titulo}</div>${texto ? `<div class="hero-s">${texto}</div>` : ''}</div></div>`;
+
+// Markdown seguro: se escapa todo y solo se generan etiquetas conocidas.
+const enLinea = (t) => String(t ?? '').split(/`([^`]+)`/).map((p, k) => (k % 2 ? `<code>${esc(p)}</code>` : esc(p)
+  .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+  .replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,;:]|$)/g, '$1<i>$2</i>')
+  .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>'))).join('');
+
+function md(src) {
+  const ls = String(src ?? '').replace(/\r/g, '').split('\n');
+  const celdas = (l) => l.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((x) => x.trim());
+  const especial = (l, sig) => /^\s*(#{1,6}\s|```|>|[-*+]\s|\d+[.)]\s|(-{3,}|\*{3,})\s*$)/.test(l) || (/^\s*\|/.test(l) && /^\s*\|?\s*:?-{2,}/.test(sig ?? ''));
+  let html = '';
+  let i = 0;
+  while (i < ls.length) {
+    const l = ls[i];
+    if (!l.trim()) { i++; continue; }
+    if (/^\s*```/.test(l)) {
+      const bloque = [];
+      for (i++; i < ls.length && !/^\s*```/.test(ls[i]); i++) bloque.push(ls[i]);
+      i++;
+      html += `<pre class="md-pre"><code>${esc(bloque.join('\n'))}</code></pre>`;
+      continue;
+    }
+    const h = l.match(/^(#{1,6})\s+(.*)$/);
+    if (h) { const n = Math.min(h[1].length, 4); html += `<div class="md-h${n}">${enLinea(h[2])}</div>`; i++; continue; }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(l)) { html += '<hr class="md-hr">'; i++; continue; }
+    if (/^\s*\|/.test(l) && /^\s*\|?\s*:?-{2,}/.test(ls[i + 1] ?? '')) {
+      const cab = celdas(l);
+      i += 2;
+      const filas = [];
+      for (; i < ls.length && /^\s*\|/.test(ls[i]); i++) filas.push(celdas(ls[i]));
+      html += `<div class="md-tabla"><table><tr>${cab.map((c) => `<th>${enLinea(c)}</th>`).join('')}</tr>${filas.map((f) => `<tr>${f.map((c) => `<td>${enLinea(c)}</td>`).join('')}</tr>`).join('')}</table></div>`;
+      continue;
+    }
+    if (/^\s*>/.test(l)) {
+      const q = [];
+      for (; i < ls.length && /^\s*>/.test(ls[i]); i++) q.push(ls[i].replace(/^\s*>\s?/, ''));
+      html += `<blockquote class="md-q">${enLinea(q.join(' '))}</blockquote>`;
+      continue;
+    }
+    const li = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+    if (li.test(l)) {
+      const ord = /\d/.test(l.match(li)[2]);
+      const items = [];
+      for (; i < ls.length && (li.test(ls[i]) || (/^\s{2,}\S/.test(ls[i]) && items.length)); i++) {
+        const m = ls[i].match(li);
+        if (m) items.push({ sangria: m[1].length >= 2, t: m[3] });
+        else items[items.length - 1].t += ` ${ls[i].trim()}`;
+      }
+      html += `<${ord ? 'ol' : 'ul'} class="md-l">${items.map((x) => `<li${x.sangria ? ' class="sub"' : ''}>${enLinea(x.t.replace(/^\[( |x)\]\s*/i, (_, c) => (c.trim() ? '☑ ' : '☐ ')))}</li>`).join('')}</${ord ? 'ol' : 'ul'}>`;
+      continue;
+    }
+    const p = [];
+    for (; i < ls.length && ls[i].trim() && !especial(ls[i], ls[i + 1]); i++) p.push(ls[i].trim());
+    if (!p.length) { p.push(l.trim()); i++; }
+    html += `<p>${enLinea(p.join(' '))}</p>`;
+  }
+  return `<div class="md">${html}</div>`;
+}
+
+// Criterio en Gherkin: resalta Dado / Cuando / Entonces y los valores entre comillas (placas, códigos).
+const CLAVE_GK = { dado: 'dado', dada: 'dado', given: 'dado', cuando: 'cuando', when: 'cuando', entonces: 'entonces', then: 'entonces', y: 'y', and: 'y', pero: 'y', but: 'y' };
+function gherkin(t) {
+  return String(t ?? '').split('\n').filter((l) => l.trim()).map((l) => {
+    const m = l.trim().match(/^(Dado|Dada|Cuando|Entonces|Y|Pero|Given|When|Then|And|But)\b\s*(.*)$/i);
+    const resaltar = (s) => esc(s).replace(/&quot;([^&]{1,60})&quot;/g, '<span class="gk-v">$1</span>');
+    return m ? `<div class="gk-l"><span class="gk-k ${CLAVE_GK[m[1].toLowerCase()]}">${esc(m[1])}</span><span>${resaltar(m[2])}</span></div>` : `<div class="gk-l"><span></span><span>${resaltar(l.trim())}</span></div>`;
+  }).join('');
+}
+
+// ---------- pruebas y cobertura ----------
+
 const ESTADO_CA = {
   verificado: ['✓', 't-ok', 'verificado con pruebas que pasan'],
   falla: ['✗', 't-hi', 'alguna de sus pruebas falla'],
@@ -373,20 +489,35 @@ const ESTADO_CA = {
   manual: ['👤', 't-lo', 'se valida manualmente'],
 };
 const ESTADO_PRUEBA = { ok: '✓', fallo: '✗', omitida: '–', 'no-encontrada': '?' };
+const prueba = (ref) => {
+  const s = String(ref ?? '').replace(/\(.*\)\s*$/, '');
+  const [cl, m] = s.split(/\s*(?:#|::|>)\s*/);
+  return m ? `${cl.split('.').pop()} › ${m}` : s.split('.').slice(-2).join(' › ');
+};
 
-// Matriz criterio → pruebas → resultado real (JUnit). Antes de verificar solo hay lo que dijo el agente.
+// Criterio → pruebas → resultado real (JUnit). Antes de verificar solo hay lo que dijo el agente.
 function matrizCriterios(e) {
   const lista = e.contratos?.F6?.data?.criteriosAceptacion;
-  if (!lista?.length) return e.item?.criterios ? `<h5>Criterios de aceptación</h5>${nada('El agente de Pruebas no entregó qué prueba verifica cada criterio (data.criteriosAceptacion).')}` : '';
-  const cruzado = lista.some((c) => c.estado);
-  let html = `<h5>Criterios de aceptación: qué prueba verifica cada uno</h5>${cruzado ? '' : '<div class="sutil">Pendiente: el pipeline aún no cruza esto con el resultado real de las pruebas.</div>'}`;
-  html += '<table class="dt"><tr><th>Criterio</th><th>Resultado</th><th>Pruebas</th><th>Cómo se verifica</th></tr>';
-  for (const c of lista) {
-    const [ic, cl, txt] = ESTADO_CA[c.estado] ?? ['', 't-lo', 'según el agente'];
-    const pruebas = (c.pruebas ?? []).map((p) => (typeof p === 'string' ? `<code>${esc(p)}</code>` : `${ESTADO_PRUEBA[p.estado] ?? ''} <code>${esc(p.ref)}</code>`)).join('<br>');
-    html += `<tr><td><b>${esc(c.id)}</b>${c.titulo ? `<br><span class="sutil">${esc(c.titulo)}</span>` : ''}</td><td>${tg(`${ic} ${txt}`, cl)}</td><td>${pruebas || '—'}</td><td>${esc(c.como ?? '')}</td></tr>`;
+  if (!lista?.length) {
+    return e.item?.criterios
+      ? '<h5>Criterios de aceptación</h5><div class="vacio-c">🔗 Esta corrida no trae la relación criterio → prueba. Aparece en las corridas nuevas: el agente de pruebas la entrega y el pipeline la cruza con el resultado real de JUnit.</div>'
+      : '';
   }
-  return `${html}</table>`;
+  const cruzado = lista.some((c) => c.estado);
+  const n = (...k) => lista.filter((c) => k.includes(c.estado)).length;
+  let html = `<h5>Criterios de aceptación (${lista.length})</h5>`;
+  html += cruzado
+    ? reparto([[n('verificado'), verde, 'Verificados'], [n('falla'), rojo, 'Fallan'], [n('sin-evidencia', 'sin-prueba'), ambar, 'Sin evidencia'], [n('manual'), '#a78bfa', 'Manuales']])
+    : '<div class="sutil">Según el agente: el pipeline aún no lo cruza con el resultado real.</div>';
+  html += '<div class="cas">';
+  for (const c of lista) {
+    const [ic, , txt] = ESTADO_CA[c.estado] ?? ['•', '', 'según el agente'];
+    const pruebas = (c.pruebas ?? []).map((p) => (typeof p === 'string'
+      ? `<span class="pr" title="${esc(p)}">${esc(prueba(p))}</span>`
+      : `<span class="pr ${esc(p.estado)}" title="${esc(p.ref)}">${ESTADO_PRUEBA[p.estado] ?? ''} ${esc(prueba(p.ref))}</span>`)).join('');
+    html += `<div class="ca ${esc(c.estado ?? '')}"><div class="ca-ic">${ic}</div><div class="ca-cu"><div class="ca-tit"><b>${esc(c.id)}</b> ${esc(c.titulo ?? '')}</div><div class="ca-st">${esc(txt)}</div>${pruebas ? `<div class="prs">${pruebas}</div>` : ''}${c.como ? `<div class="sutil">${esc(c.como)}</div>` : ''}</div></div>`;
+  }
+  return `${html}</div>`;
 }
 
 function tablaHallazgos(lista, cols) {
@@ -408,38 +539,63 @@ function paneSeg(e) {
   return html;
 }
 
-function barra(valor, minimo, color) {
-  return `<span class="bar"><i style="width:${Math.min(100, valor)}%;background:${color}"></i>${minimo != null ? `<span class="min" style="left:${minimo}%"></span>` : ''}</span>${valor}%`;
-}
-
 function paneQa(e) {
-  const est = e.contratos?.F3?.data?.coberturaEstimada;
   const f6 = e.contratos?.F6?.data;
-  let html = '';
-  if (f6?.pruebas) {
+  const est = e.contratos?.F3?.data?.coberturaEstimada;
+  const min = e.coberturaMinima ?? f6?.coberturaEsperada ?? 80;
+  if (!f6) return nada(e.fases.F6?.estado === 'en_curso' ? 'El agente de pruebas está trabajando…' : 'Las pruebas (F6) todavía no se ejecutan.');
+  let html = '<div class="mets">';
+  if (f6.pruebas) {
     const p = f6.pruebas;
-    html += `<div style="margin-bottom:10px"><b>${p.total - p.fallidas} de ${p.total} pruebas pasan</b>${p.fallidas ? ` · <span style="color:#f87171">${p.fallidas} fallan</span>` : ''}${f6.verificadoPor ? ' <span class="sutil">(ejecutadas por el pipeline)</span>' : ''}</div>`;
+    const ok = p.total - (p.fallidas ?? 0);
+    html += metrica(
+      dona(p.total ? (ok / p.total) * 100 : 0, { color: p.fallidas ? rojo : verde, centro: num(ok), sub: `de ${num(p.total)}` }),
+      'Pruebas que pasan',
+      p.fallidas ? `<em class="rojo">${p.fallidas} fallan</em>` : `ninguna falla${p.omitidas ? ` · ${p.omitidas} omitidas` : ''}`,
+    );
   }
-  if (f6?.cobertura != null) html += `<div style="margin-bottom:6px">Cobertura real ${barra(f6.cobertura, e.coberturaMinima, f6.cobertura >= e.coberturaMinima ? '#22c55e' : '#ef4444')} <span class="sutil">mínima ${e.coberturaMinima}%</span></div>`;
-  if (est != null) html += `<div style="margin-bottom:10px">Estimada en el plan ${barra(est, e.coberturaMinima, '#64748b')}</div>`;
+  if (f6.cobertura != null) {
+    html += metrica(
+      dona(f6.cobertura, { color: colorCob(f6.cobertura, min), minimo: min }),
+      `Cobertura de ${esc(f6.alcanceCobertura ?? 'lo cambiado')}`,
+      f6.cobertura >= min ? `<em class="verde">✓ cumple</em> la mínima de ${min}%` : `<em class="rojo">✗ no cumple</em> la mínima de ${min}%`,
+    );
+  }
+  if (f6.coberturaTotal != null) html += metrica(dona(f6.coberturaTotal, { color: '#38bdf8' }), 'Cobertura total del proyecto', 'todo el código, no solo lo cambiado');
+  if (est != null && f6.cobertura != null) {
+    const dif = f6.cobertura - est;
+    html += metrica(
+      `<div class="vs">${fila('Estimada en el plan', est, min, '#64748b')}${fila('Real', f6.cobertura, min, colorCob(f6.cobertura, min))}</div>`,
+      'Plan frente a resultado',
+      `${dif >= 0 ? '<em class="verde">▲' : '<em class="rojo">▼'} ${num(Math.abs(dif))} puntos</em> frente a lo estimado`,
+      'ancha',
+    );
+  }
+  html += '</div>';
+  html += f6.verificadoPor
+    ? '<div class="sello">🛡 <span><b>Verificado por el pipeline:</b> ejecutó las pruebas y leyó los reportes JUnit y JaCoCo; no se toma la palabra del agente.</span></div>'
+    : '<div class="sello me">⚠ <span>Resultados según el agente: el pipeline no las ejecutó.</span></div>';
   html += matrizCriterios(e);
-  if (f6?.coberturaPorClase?.length) {
-    html += `<details><summary>Cobertura por clase (${f6.coberturaPorClase.length})</summary><table class="dt"><tr><th>Clase</th><th>Cobertura</th><th>Pruebas</th></tr>`;
-    for (const c of f6.coberturaPorClase) html += `<tr><td><code>${esc(c.clase)}</code></td><td>${barra(Number(c.cobertura) || 0, e.coberturaMinima, Number(c.cobertura) >= e.coberturaMinima ? '#22c55e' : '#f59e0b')}</td><td>${esc(c.pruebas)}</td></tr>`;
-    html += '</table></details>';
+  if (f6.pruebasCreadas?.length) {
+    html += `<h5>Pruebas nuevas o modificadas (${f6.pruebasCreadas.length})</h5><div class="lista-arch">${f6.pruebasCreadas.map((x) => {
+      const a = typeof x === 'string' ? { archivo: x } : x;
+      return `<div><span class="ic">🧪</span><b>${esc(base(a.archivo))}</b><span class="ruta" title="${esc(a.archivo)}">${esc(dir(a.archivo))}</span>${a.casos ? `<span class="pill">${a.casos} casos</span>` : ''}</div>`;
+    }).join('')}</div>`;
   }
-  if (f6?.comando) html += `<div class="sutil" style="margin-top:8px">Comando: <code>${esc(f6.comando)}</code></div>`;
-  if (!f6) html += nada('Las pruebas (F6) todavía no se ejecutan.');
+  if (f6.coberturaPorClase?.length) html += `<h5>Cobertura por clase</h5><div class="hbs">${f6.coberturaPorClase.map((c) => fila(c.clase, Number(c.cobertura) || 0, min, colorCob(Number(c.cobertura) || 0, min))).join('')}</div>`;
+  if (f6.comando) html += `<details><summary>Comando que ejecutó el pipeline</summary><code class="bloque">${esc(f6.comando)}</code></details>`;
   return html;
 }
+
+// ---------- code review ----------
 
 const hallazgosCr = (f8) => f8?.data?.hallazgos ?? f8?.data?.comentarios ?? [];
 const sevCr = (s) => (/bloq|blocker|cr[ií]t|alt|high/i.test(s ?? '') ? 't-hi' : /mayor|major|med/i.test(s ?? '') ? 't-me' : 't-lo');
 
 function hallazgoCr(h) {
-  const tags = [h.severidad && tg(h.severidad, sevCr(h.severidad)), h.categoria && tg(h.categoria, 't-mod'), h.regla && `<code>${esc(h.regla)}</code>`].filter(Boolean).join(' ');
-  return `<div class="cm"><div class="loc">${h.linea ? `línea ${esc(h.linea)}` : 'sin línea'} ${tags}</div>
-    <div><b>Por qué:</b> ${esc(h.porque ?? h.texto ?? '')}</div>${h.comoCorregir ? `<div class="fix"><b>Cómo corregir:</b> ${esc(h.comoCorregir)}</div>` : ''}</div>`;
+  const s = sevCr(h.severidad);
+  const cab = [h.linea && `<span class="ln">línea ${esc(h.linea)}</span>`, h.severidad && tg(h.severidad, s), h.categoria && `<span class="pill">${esc(h.categoria)}</span>`, h.regla && `<code>${esc(h.regla)}</code>`].filter(Boolean).join('');
+  return `<div class="hz ${s}">${cab ? `<div class="hz-cab">${cab}</div>` : ''}<div class="hz-p">${esc(h.porque ?? h.texto ?? '')}</div>${h.comoCorregir ? `<div class="hz-fix"><b>💡 Cómo corregirlo</b>${esc(h.comoCorregir)}</div>` : ''}</div>`;
 }
 
 function porArchivo(lista) {
@@ -449,32 +605,29 @@ function porArchivo(lista) {
     if (!g.has(k)) g.set(k, []);
     g.get(k).push(h);
   }
-  return [...g].map(([archivo, hs]) => `<div class="cr-arch"><div class="cr-nom"><code>${esc(archivo)}</code> <span class="sutil">${hs.length}</span></div>${hs.sort((a, b) => (a.linea ?? 0) - (b.linea ?? 0)).map(hallazgoCr).join('')}</div>`).join('');
+  return [...g].map(([archivo, hs]) => `<div class="arch-card"><div class="arch-cab"><span>📄</span><b>${esc(base(archivo))}</b><span class="ruta" title="${esc(archivo)}">${esc(dir(archivo))}</span><span class="pill">${hs.length}</span></div>${hs.sort((a, b) => (a.linea ?? 0) - (b.linea ?? 0)).map(hallazgoCr).join('')}</div>`).join('');
 }
 
 function paneCr(e) {
   const f8 = e.contratos?.F8;
   const f = e.fases.F8;
-  let html = '';
-  if (!f8) {
-    html += nada(f?.estado === 'omitida' || f?.omitida ? `Code review omitido: ${f.motivo}` : f?.estado === 'en_curso' ? 'El revisor está revisando los cambios…' : 'El code review (F8) todavía no se ejecuta.');
-  } else {
-    const lista = hallazgosCr(f8);
-    const corregir = lista.filter((x) => x.tipo === 'corregir');
-    const sug = lista.filter((x) => x.tipo === 'sugerencia');
-    const fp = lista.filter((x) => x.tipo === 'falso-positivo');
-    const paso = f.estado === 'ok';
-    html += paso
-      ? `<div class="aviso ok">✅ <b>Pasó el code review.</b> ${esc(f8.summary)}</div>`
-      : f.estado === 'en_curso'
-        ? `<div class="aviso info">🔄 Reintento ${f.intentos}: el revisor está revisando las correcciones. Resultado anterior abajo.</div>`
-        : `<div class="aviso mal">⛔ <b>No pasó el code review: ${corregir.length} hallazgo(s) para corregir.</b> ${esc(f8.summary)}${e.fases.F5?.estado === 'en_curso' ? ' F5 los está corrigiendo.' : ''}</div>`;
-    html += `<div class="kpis"><div class="kpi"><b>${corregir.length}</b><span>para corregir (bloquean)</span></div><div class="kpi"><b>${sug.length}</b><span>sugerencias</span></div><div class="kpi"><b>${fp.length}</b><span>falsos positivos</span></div>${f.diff ? `<div class="kpi"><b>${f.diff.archivos}</b><span>archivos revisados</span></div>` : ''}</div>`;
-    if (corregir.length) html += `<h5>🔴 Para corregir</h5>${porArchivo(corregir)}`;
-    if (sug.length) html += `<details${corregir.length ? '' : ' open'}><summary>🟡 Sugerencias (${sug.length})</summary>${porArchivo(sug)}</details>`;
-    if (fp.length) html += `<details><summary>⚪ Falsos positivos (${fp.length})</summary>${porArchivo(fp)}</details>`;
-    if (f8.data?.criterios?.length) html += `<div class="sutil" style="margin-top:8px">Criterios usados: ${esc(f8.data.criterios.join(' · '))}</div>`;
-  }
+  if (!f8) return nada(f?.estado === 'omitida' || f?.omitida ? `Code review omitido: ${f.motivo}` : f?.estado === 'en_curso' ? 'El revisor está revisando los cambios…' : 'El code review (F8) todavía no se ejecuta.');
+  const lista = hallazgosCr(f8);
+  const corregir = lista.filter((x) => x.tipo === 'corregir');
+  const sug = lista.filter((x) => x.tipo === 'sugerencia');
+  const fp = lista.filter((x) => x.tipo === 'falso-positivo');
+  let html = f.estado === 'en_curso'
+    ? veredicto('curso', '⟳', `Revisando las correcciones (intento ${f.intentos})`, 'Abajo está el resultado anterior.')
+    : f.estado === 'ok' && !corregir.length
+      ? veredicto('ok', '✓', 'Aprobado por el revisor', `${esc(f8.summary ?? '')}${checksEnRojo(e, 'F8') ? `<div class="obs-roja">⚠ Observación: ${(f8.checks ?? []).filter((k) => k.passed === false).map((k) => `<b>${esc(k.id)}</b>${k.evidence ? ` (${esc(recorte(k.evidence, 160))})` : ''}`).join(', ')}</div>` : ''}`)
+      : veredicto('mal', '✗', `Requiere correcciones: ${corregir.length} hallazgo(s) bloquean el PR`, `${esc(f8.summary ?? '')}${e.fases.F5?.estado === 'en_curso' ? ' La implementación los está corrigiendo.' : ''}`);
+  html += `<div class="cifras">${cifra(corregir.length, 'Para corregir', 'bloquean el PR', 'rojo')}${cifra(sug.length, 'Sugerencias', 'opcionales', 'ambar')}${cifra(fp.length, 'Falsos positivos', 'descartados', 'gris')}${f.diff ? cifra(f.diff.archivos, 'Archivos revisados', 'del diff de la corrida', 'azul') : ''}</div>`;
+  if (lista.length) html += reparto([[corregir.length, rojo, 'Para corregir'], [sug.length, ambar, 'Sugerencias'], [fp.length, '#64748b', 'Falsos positivos']]);
+  else html += '<div class="vacio-c ok">🎉 El revisor no encontró nada que corregir ni sugerir.</div>';
+  if (corregir.length) html += `<h5>🔴 Para corregir</h5>${porArchivo(corregir)}`;
+  if (sug.length) html += `<details class="grupo"${corregir.length ? '' : ' open'}><summary>🟡 Sugerencias (${sug.length})</summary>${porArchivo(sug)}</details>`;
+  if (fp.length) html += `<details class="grupo"><summary>⚪ Falsos positivos (${fp.length})</summary>${porArchivo(fp)}</details>`;
+  if (f8.data?.criterios?.length) html += `<h5>Qué revisó</h5><div class="chips-cr">${f8.data.criterios.map((c) => `<span>✓ ${esc(typeof c === 'string' ? c : texto(c))}</span>`).join('')}</div>`;
   return html;
 }
 
@@ -482,6 +635,7 @@ function paneCr(e) {
 
 const RESP_ACEP = [['ok', '✔ Funciona'], ['no', '✗ No funciona'], ['despues', '⏭ Después']];
 const TEXTO_ACEP = { ok: '✔ funciona', no: '✗ no funciona: para revisión y solución', despues: '⏭ se revisa después' };
+const ICONO_ACEP = { ok: '✔', no: '✗', despues: '⏭' };
 
 function borradorAcep(e) {
   const b = vista.borrador;
@@ -492,38 +646,60 @@ function borradorAcep(e) {
   return b.acep;
 }
 
+// Pasos hacia el PR: fases completas → prueba funcional → aceptada → PR.
+function pasosAcep(e) {
+  const a = e.aceptacion;
+  const pasos = [
+    ['Fases completas', ['lista_para_cierre', 'cerrada'].includes(e.estado) || !!e.pr?.url],
+    ['Pruebas la funcionalidad', !!a],
+    ['Aceptada', a ? (a.aceptada ? true : 'mal') : false],
+    ['Pull request', !!e.pr?.url],
+  ];
+  const actual = pasos.findIndex(([, h]) => h !== true);
+  return `<div class="pasos">${pasos.map(([t, h], i) => `<div class="paso ${h === true ? 'hecho' : h === 'mal' ? 'mal' : i === actual ? 'actual' : ''}"><span>${h === true ? '✓' : h === 'mal' ? '✗' : i + 1}</span><b>${t}</b></div>`).join('<i></i>')}</div>`;
+}
+
+const nombreCa = (id) => (id === 'GLOBAL' ? 'Funcionalidad' : id);
+
 function paneAcep(d) {
   const e = d.estado;
   const lista = d.aceptar ?? [];
   const habilitada = ['lista_para_cierre', 'cerrada'].includes(e.estado);
-  let html = '<div class="sutil" style="margin-bottom:8px">Antes del PR pruebas tú la funcionalidad. Por cada criterio dices si funciona, si no funciona (queda para revisión y solución) o si lo dejas para después. Queda como evidencia en la corrida y en la descripción del PR.</div>';
+  let html = pasosAcep(e);
   if (!habilitada && !e.pr?.url) {
-    html += `<div class="aviso info">🔒 Se habilita cuando pasan todas las fases pedidas.</div>`;
-    if (lista.length && lista[0].id !== 'GLOBAL') html += `<h5>Criterios que vas a probar (${lista.length})</h5><ul>${lista.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.titulo)}</li>`).join('')}</ul>`;
+    html += '<div class="vacio-c">🔒 Se habilita cuando pasan todas las fases pedidas. Entonces pruebas tú la funcionalidad criterio por criterio y, si funciona, creas el PR desde aquí.</div>';
+    if (lista.length && lista[0].id !== 'GLOBAL') html += `<h5>Criterios que vas a probar (${lista.length})</h5><div class="acep">${lista.map((c) => `<div class="acep-c"><div class="acep-cab"><span class="ca-id">${esc(c.id)}</span><b>${esc(c.titulo)}</b></div></div>`).join('')}</div>`;
     return html;
   }
   const a = e.aceptacion;
   const editando = vista.borrador.acepEditar === e.runId;
   if (a && (!editando || e.pr?.url)) {
+    const cs = Object.entries(a.criterios);
+    const n = (k) => cs.filter(([, c]) => c.estado === k).length;
     html += a.aceptada
-      ? `<div class="aviso ok">✅ <b>Funcionalidad aceptada</b> por ${esc(a.por)} · ${esc(cuando(a.fecha))}${a.pendientes ? ` · ${a.pendientes} criterio(s) para después` : ''}</div>`
-      : `<div class="aviso mal">⛔ <b>No aceptada:</b> hay criterios que no funcionan. El PR queda bloqueado hasta corregirlos (o marcarlos para después).</div>`;
-    html += `<table class="dt"><tr><th>Criterio</th><th>Tu resultado</th><th>Pruebas automáticas</th><th>Nota</th></tr>${Object.entries(a.criterios).map(([id, c]) => `<tr><td><b>${esc(id === 'GLOBAL' ? 'Funcionalidad' : id)}</b>${c.titulo ? `<br><span class="sutil">${esc(c.titulo)}</span>` : ''}</td><td>${esc(TEXTO_ACEP[c.estado])}</td><td>${esc(ESTADO_CA[c.pruebas]?.[2] ?? '—')}</td><td>${esc(c.nota)}</td></tr>`).join('')}</table>`;
-    if (a.nota) html += `<div class="texto" style="margin-top:6px">${esc(a.nota)}</div>`;
-    if (!e.pr?.url) html += '<div style="margin-top:8px"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
+      ? veredicto('ok', '✓', 'Funcionalidad aceptada', `Por ${esc(a.por)} · ${esc(cuando(a.fecha))}${a.pendientes ? ` · ${a.pendientes} criterio(s) para después` : ''}`)
+      : veredicto('mal', '✗', 'No aceptada: hay criterios que no funcionan', 'El PR queda bloqueado hasta corregirlos o marcarlos para después.');
+    if (cs.length > 1) html += `<div class="cifras">${cifra(n('ok'), 'Funcionan', '', 'verde')}${cifra(n('no'), 'No funcionan', 'para revisión y solución', 'rojo')}${cifra(n('despues'), 'Para después', '', 'morado')}</div>`;
+    html += `<div class="acep">${cs.map(([id, c]) => `<div class="acep-c ${esc(c.estado)}"><div class="acep-cab"><span class="ca-id">${esc(nombreCa(id))}</span><b>${esc(c.titulo ?? '')}</b><span class="res ${esc(c.estado)}">${esc(TEXTO_ACEP[c.estado])}</span></div>${ESTADO_CA[c.pruebas] ? `<div class="sutil">Pruebas automáticas: ${esc(ESTADO_CA[c.pruebas][2])}</div>` : ''}${c.nota ? `<div class="nota">${esc(c.nota)}</div>` : ''}</div>`).join('')}</div>`;
+    if (a.nota) html += `<div class="nota grande"><b>Observaciones</b>${esc(a.nota)}</div>`;
+    if (!e.pr?.url) html += '<div class="botonera"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
     return html + (a.aceptada ? formularioPr(e) : '');
   }
   const b = borradorAcep(e);
+  const hechos = lista.filter((c) => b.criterios[c.id]?.estado).length;
+  html += `<div class="progreso"><div><b>${hechos} de ${lista.length}</b> criterios respondidos</div><span class="hb-b"><i style="width:${lista.length ? (hechos / lista.length) * 100 : 0}%;background:#38bdf8"></i></span></div>`;
   html += '<div class="acep">';
   for (const c of lista) {
     const r = b.criterios[c.id] ?? {};
-    const prueba = ESTADO_CA[c.pruebas];
-    html += `<div class="acep-c ${esc(r.estado ?? '')}"><div class="acep-t"><b>${esc(c.id === 'GLOBAL' ? 'Funcionalidad' : c.id)}</b> ${esc(c.titulo)}${prueba ? ` ${tg(`${prueba[0]} pruebas: ${prueba[2]}`, prueba[1])}` : ''}${c.texto ? `<details><summary>ver criterio completo</summary><div class="texto">${esc(c.texto)}</div></details>` : ''}</div>
-      <div class="acep-r">${RESP_ACEP.map(([v, t]) => `<label class="${r.estado === v ? 'on' : ''}"><input type="radio" name="acep-${esc(c.id)}" data-acep-estado="${esc(c.id)}" value="${v}"${r.estado === v ? ' checked' : ''}> ${t}</label>`).join('')}</div>
-      ${r.estado && r.estado !== 'ok' ? `<textarea data-acep-nota="${esc(c.id)}" rows="2" placeholder="${r.estado === 'no' ? '¿Qué falla? ¿Cómo lo probaste?' : '¿Por qué se deja para después?'}">${esc(r.nota ?? '')}</textarea>` : ''}</div>`;
+    const auto = ESTADO_CA[c.pruebas];
+    html += `<div class="acep-c ${esc(r.estado ?? '')}">
+      <div class="acep-cab"><span class="ca-id">${esc(nombreCa(c.id))}</span><b>${esc(c.titulo)}</b>${auto ? tg(`${auto[0]} pruebas: ${auto[2]}`, auto[1]) : ''}</div>
+      ${c.texto ? `<details class="gk"><summary>Ver el criterio</summary>${gherkin(c.texto)}</details>` : ''}
+      <div class="seg">${RESP_ACEP.map(([v, t]) => `<label class="${v}${r.estado === v ? ' on' : ''}"><input type="radio" name="acep-${esc(c.id)}" data-acep-estado="${esc(c.id)}" value="${v}"${r.estado === v ? ' checked' : ''}>${t}</label>`).join('')}</div>
+      ${r.estado && r.estado !== 'ok' ? `<textarea data-acep-nota="${esc(c.id)}" rows="2" placeholder="${r.estado === 'no' ? '¿Qué falla? ¿Con qué dato lo probaste?' : '¿Por qué se deja para después?'}">${esc(r.nota ?? '')}</textarea>` : ''}</div>`;
   }
-  html += `</div><label class="sutil" style="display:block;margin-top:8px">Observaciones generales (opcional)<textarea data-acep-nota="__general" rows="2" style="width:100%">${esc(b.nota ?? '')}</textarea></label>`;
-  html += `<div style="margin-top:10px"><button class="btn ok" data-acep="registrar">Registrar aceptación</button>${editando ? ' <button class="btn sec" data-acep="cancelar">Cancelar</button>' : ''}</div>`;
+  html += `</div><label class="obs">Observaciones generales (opcional)<textarea data-acep-nota="__general" rows="2">${esc(b.nota ?? '')}</textarea></label>`;
+  html += `<div class="botonera"><button class="btn ok" data-acep="registrar">✔ Registrar aceptación</button>${editando ? ' <button class="btn sec" data-acep="cancelar">Cancelar</button>' : ''}</div>`;
   return html;
 }
 
@@ -569,16 +745,17 @@ function cargarPr(e) {
 function formularioPr(e) {
   const listo = ['lista_para_cierre', 'cerrada'].includes(e.estado) || e.pr;
   if (!listo) return '';
+  const ramas = (o, d) => `<div class="ramas"><span class="rama">🌿 ${esc(o)}</span><span class="flecha">→</span><span class="rama destino">🎯 ${esc(d)}</span></div>`;
   if (e.pr?.url) {
-    return `<h5>Pull request</h5><div class="aviso ok">🔀 <b>PR #${esc(e.pr.id)} ${e.pr.existente ? 'ya existía' : 'creado'}</b>: <code>${esc(e.pr.origen)}</code> → <code>${esc(e.pr.destino)}</code>${e.pr.commit ? ` · commit ${esc(e.pr.commit)}` : ''} · <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">abrir en Azure DevOps</a></div>`;
+    return `<div class="card pr-card"><div class="card-t">🔀 Pull request</div>${veredicto('ok', '✓', `PR #${esc(e.pr.id)} ${e.pr.existente ? 'ya existía' : 'creado'}`, `${e.pr.commit ? `commit ${esc(e.pr.commit)} · ` : ''}<a href="${esc(e.pr.url)}" target="_blank" rel="noopener">Abrir en Azure DevOps ↗</a>`)}${ramas(e.pr.origen, e.pr.destino)}</div>`;
   }
   cargarPr(e);
   const p = vista.pr;
-  let html = '<h5>Pull request</h5>';
-  if (!p?.datos) return html + (p?.error ? `<div class="aviso mal">${esc(p.error)}</div>` : nada('Cargando ramas de Azure DevOps…'));
+  let html = '<div class="card pr-card"><div class="card-t">🔀 Pull request</div>';
+  if (!p?.datos) return `${html}${p?.error ? `<div class="aviso mal">${esc(p.error)}</div>` : nada('Cargando ramas de Azure DevOps…')}</div>`;
   const d = p.datos;
-  if (d.bloqueo) return `${html}<div class="aviso espera">🔒 Todavía no se puede crear el PR: ${esc(d.bloqueo)}.</div>`;
-  if (d.error) return `${html}<div class="aviso mal">${esc(d.error)}</div><div class="sutil">Corrígelo y vuelve a abrir esta pestaña (<button class="btn sec" data-pr="recargar">↻ reintentar</button>).</div>`;
+  if (d.bloqueo) return `${html}<div class="aviso espera">🔒 Todavía no se puede crear el PR: ${esc(d.bloqueo)}.</div></div>`;
+  if (d.error) return `${html}<div class="aviso mal">${esc(d.error)}</div><div class="sutil">Corrígelo y vuelve a abrir esta pestaña (<button class="btn sec" data-pr="recargar">↻ reintentar</button>).</div></div>`;
   const b = vista.borrador;
   const omitida = e.fases.F8?.omitida || e.fases.F8?.estado === 'omitida';
   html += omitida ? '<div class="aviso espera">⚠ El code review (F8) se omitió en esta corrida: el PR sale sin revisión automática.</div>' : '';
@@ -588,13 +765,14 @@ function formularioPr(e) {
     <label>Rama origen (se crea si no existe)<input id="pr-origen" data-borrador="prOrigen" value="${esc(b.prOrigen ?? '')}"></label>
     <label class="ancho">Título<input id="pr-titulo" data-borrador="prTitulo" value="${esc(b.prTitulo ?? '')}"></label>
   </div>`;
-  html += `<div class="sutil">Repositorio ${esc(d.azure.org)}/${esc(d.azure.proyecto)}/${esc(d.azure.repo)} · rama actual <code>${esc(d.ramaActual)}</code>${d.item ? ` · se enlaza a ${esc(d.item.tipo)} ${esc(d.item.id)}` : ''}</div>`;
+  html += `<div class="sutil">📦 ${esc(d.azure.org)} / ${esc(d.azure.proyecto)} / <b>${esc(d.azure.repo)}</b> · rama actual <code>${esc(d.ramaActual)}</code>${d.item ? ` · se enlaza a ${esc(d.item.tipo)} ${esc(d.item.id)}` : ''}</div>`;
+  if (b.prOrigen || b.prDestino) html += ramas(b.prOrigen || '—', b.prDestino || '¿destino?');
   if (d.archivos.length) {
     const sel = new Set(b.prArchivos ?? []);
-    html += `<h5>Archivos del commit (${sel.size} de ${d.archivos.length})</h5><div class="pr-arch">${d.archivos.map((a) => `<label><input type="checkbox" data-pr-archivo="${esc(a.ruta)}"${sel.has(a.ruta) ? ' checked' : ''}> ${tg(a.estado, a.estado === 'nuevo' ? 't-new' : a.estado === 'borrado' ? 't-del' : 't-mod')} <code>${esc(a.ruta)}</code>${a.delRun ? '' : ' <span class="sutil">(no lo tocó la corrida)</span>'}</label>`).join('')}</div>`;
+    html += `<h5>Archivos del commit (${sel.size} de ${d.archivos.length})</h5><div class="pr-arch">${d.archivos.map((a) => `<label class="${sel.has(a.ruta) ? 'on' : ''}"><input type="checkbox" data-pr-archivo="${esc(a.ruta)}"${sel.has(a.ruta) ? ' checked' : ''}>${tg(a.estado, a.estado === 'nuevo' ? 't-new' : a.estado === 'borrado' ? 't-del' : 't-mod')}<b>${esc(base(a.ruta))}</b><span class="ruta" title="${esc(a.ruta)}">${esc(dir(a.ruta))}</span>${a.delRun ? '' : '<span class="sutil">no lo tocó la corrida</span>'}</label>`).join('')}</div>`;
   } else html += nada('No hay cambios sin commit: se crea el PR con los commits que ya tiene la rama origen.');
-  html += `<details><summary>Descripción del PR</summary><div class="texto">${esc(d.descripcion)}</div></details>`;
-  html += `<div style="margin-top:10px"><button class="btn ok" data-pr="crear"${d.enCurso || p.creando ? ' disabled' : ''}>${d.enCurso || p.creando ? '⏳ Subiendo rama y creando PR…' : '🔀 Crear pull request'}</button></div>`;
+  html += `<details class="grupo"><summary>👁 Vista previa de la descripción del PR</summary><div class="doc">${md(d.descripcion)}</div></details>`;
+  html += `<div class="botonera"><button class="btn ok grande" data-pr="crear"${d.enCurso || p.creando ? ' disabled' : ''}>${d.enCurso || p.creando ? '⏳ Subiendo rama y creando PR…' : '🔀 Crear pull request'}</button></div></div>`;
   return html;
 }
 
@@ -702,10 +880,31 @@ function paneArch(eventos) {
   return html;
 }
 
+// Resumen de la corrida en cifras, arriba del documento final.
+function resumenCorrida(d) {
+  const e = d.estado;
+  const f6 = e.contratos?.F6?.data;
+  const f8 = e.contratos?.F8;
+  const corregir = hallazgosCr(f8).filter((x) => x.tipo === 'corregir').length;
+  const fin = e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null);
+  const [txt] = ESTADOS[e.estado] ?? [e.estado];
+  const fichas = [
+    ['⚑', 'Estado', txt],
+    f6?.pruebas && ['🧪', 'Pruebas', `${num(f6.pruebas.total - (f6.pruebas.fallidas ?? 0))} / ${num(f6.pruebas.total)} pasan`],
+    f6?.cobertura != null && ['📈', 'Cobertura', `${num(f6.cobertura)}%`],
+    f8 && ['🔍', 'Code review', corregir ? `${corregir} por corregir` : 'aprobado'],
+    e.aceptacion && ['👤', 'Aceptación', e.aceptacion.aceptada ? 'aceptada' : 'no aceptada'],
+    e.pr?.url && ['🔀', 'Pull request', `#${e.pr.id}`],
+    ['⏱', 'Duración', duracion(e.creada, fin)],
+    d.consumo && ['🪙', 'Créditos', cred(d.consumo.total.creditos)],
+  ].filter(Boolean);
+  return `<div class="fichas">${fichas.map(([i, t, v]) => `<div class="ficha"><span>${i}</span><div><em>${esc(t)}</em><b>${esc(v)}</b></div></div>`).join('')}</div>`;
+}
+
 function paneFin(d) {
-  if (d.resumen) return `<div class="texto">${esc(d.resumen)}</div>`;
+  if (d.resumen) return `${resumenCorrida(d)}<div class="doc">${md(d.resumen)}</div>`;
   const ultima = [...FASES].reverse().find(([id]) => d.respuestas[id]);
-  return ultima ? `<div class="sutil" style="margin-bottom:6px">Todavía no hay resumen final (F9). Última respuesta: ${ultima[0]}.</div><div class="texto">${esc(d.respuestas[ultima[0]])}</div>` : nada('Todavía no hay respuestas.');
+  return ultima ? `${resumenCorrida(d)}<div class="vacio-c">Todavía no hay resumen final. Abajo, la última respuesta: ${esc(NOMBRE_FASE[ultima[0]] ?? ultima[0])}.</div><div class="doc">${md(d.respuestas[ultima[0]])}</div>` : nada('Todavía no hay respuestas.');
 }
 
 function paneFase(d, id) {
@@ -725,7 +924,7 @@ function paneFase(d, id) {
   if (f.historial?.length) html += `<h5>Intentos</h5><table class="dt"><tr><th>#</th><th>Resultado</th><th>Motivo</th><th>Duración</th><th>Créditos</th><th>Tokens</th></tr>${f.historial.map((h) => `<tr><td>${h.intento}</td><td>${esc(h.resultado)}</td><td>${esc(h.motivo)}</td><td>${esc(duracion(h.inicio, h.fin))}</td><td>${ci(h.intento) ? cred(ci(h.intento).creditos) : '—'}</td><td>${ci(h.intento) ? tok(ci(h.intento).entrada + ci(h.intento).salida) : '—'}</td></tr>`).join('')}</table>`;
   const charla = (d.conversacion?.items ?? []).filter((x) => x.fase === id);
   if (charla.length) html += `<details open><summary>Conversación contigo en esta fase (${charla.length})</summary><div class="chat">${conversacionHtml(charla)}</div></details>`;
-  if (d.respuestas[id]) html += `<details open><summary>Respuesta del agente</summary><div class="texto">${esc(d.respuestas[id])}</div></details>`;
+  if (d.respuestas[id]) html += `<details open><summary>Respuesta del agente</summary><div class="doc">${md(d.respuestas[id])}</div></details>`;
   const evs = d.eventos.filter((x) => x.fase === id);
   if (evs.length) html += `<details><summary>Eventos de la fase (${evs.length})</summary><ul class="tl">${evs.map(lineaEvento).filter(Boolean).join('')}</ul></details>`;
   return html;
