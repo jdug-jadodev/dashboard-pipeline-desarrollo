@@ -166,7 +166,7 @@ function aviso(d) {
   if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
   const pr = e.pr?.url
     ? ` <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">PR #${esc(e.pr.id)}</a> → ${esc(e.pr.destino)}.`
-    : e.entrega ? ` Entregada: commit ${esc(e.entrega.commit)} en ${esc(e.entrega.rama)}${e.entrega.modo === 'push' ? ' (con push)' : ' (local)'}.`
+    : e.entrega ? ` Entregada: commit ${esc(e.entrega.commit)} en ${esc(e.entrega.rama)}${e.entrega.modo === 'push' ? ' (con push)' : ' (local)'}.${e.aceptacion?.pendientes ? ` ⏭ ${e.aceptacion.pendientes} criterio(s) para después. <button class="btn sec" data-tab="acep">Probar los pendientes</button>` : ''}`
       : e.aceptacion?.aceptada ? ` Funcionalidad aceptada: ya puedes entregar (${esc(MODOS_ENTREGA.find(([v]) => v === (e.modoEntrega ?? 'pr'))[2].toLowerCase())}). <button class="btn sec" data-tab="acep">Entregar</button>`
         : ' Prueba la funcionalidad y registra la aceptación antes de entregar. <button class="btn sec" data-tab="acep">Aceptación y entrega</button>';
   if (e.estado === 'cerrada') return `<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.${pr}</div>`;
@@ -765,7 +765,7 @@ function paneAcep(d) {
   }
   const a = e.aceptacion;
   const editando = vista.borrador.acepEditar === e.runId;
-  if (a && (!editando || e.pr?.url || e.entrega)) {
+  if (a && (!editando || e.pr?.url)) {
     const cs = Object.entries(a.criterios);
     const n = (k) => cs.filter(([, c]) => c.estado === k).length;
     html += a.aceptada
@@ -774,7 +774,8 @@ function paneAcep(d) {
     if (cs.length > 1) html += `<div class="cifras">${cifra(n('ok'), 'Funcionan', '', 'verde')}${cifra(n('no'), 'No funcionan', 'para revisión y solución', 'rojo')}${cifra(n('despues'), 'Para después', '', 'morado')}</div>`;
     html += `<div class="acep">${cs.map(([id, c]) => `<div class="acep-c ${esc(c.estado)}"><div class="acep-cab"><span class="ca-id">${esc(nombreCa(id))}</span><b>${esc(c.titulo ?? '')}</b><span class="res ${esc(c.estado)}">${esc(TEXTO_ACEP[c.estado])}</span></div>${ESTADO_CA[c.pruebas] ? `<div class="sutil">Pruebas automáticas: ${esc(ESTADO_CA[c.pruebas][2])}</div>` : ''}${VER_MANUAL[c.manual] ? `<div class="sutil">Prueba manual del agente: ${esc(VER_MANUAL[c.manual][2].toLowerCase())}</div>` : ''}${c.nota ? `<div class="nota">${esc(c.nota)}</div>` : ''}</div>`).join('')}</div>`;
     if (a.nota) html += `<div class="nota grande"><b>Observaciones</b>${esc(a.nota)}</div>`;
-    if (!e.pr?.url && !e.entrega) html += '<div class="botonera"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
+    if (!e.pr?.url && a.pendientes) html += `<div class="aviso espera">⏭ <b>${a.pendientes} criterio(s) quedaron para después.</b> Cuando los pruebes, regístralos aquí: <button class="btn ok" data-acep="editar">Probar los pendientes</button></div>`;
+    else if (!e.pr?.url) html += '<div class="botonera"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
     return html + (a.aceptada ? formularioPr(e) : '');
   }
   const b = borradorAcep(e);
