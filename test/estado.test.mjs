@@ -39,7 +39,9 @@ test('solo las fases pedidas: sin plan no hay aprobación y sin código no se ha
   iniciarFase(e, 'F6', 'ag-F6');
   const sig = cerrarFase(e, 'F6', {}, ok);
   assert.equal(e.estado, 'lista_para_cierre');
-  assert.match(sig, /pull request se revisa y se aprueba en el dashboard/);
+  assert.match(sig, /la entrega \(commit, push y pull request\) la hace el usuario desde el dashboard/);
+  e.modoEntrega = 'push';
+  assert.match(siguiente(e), /commit y push a la rama, sin PR/);
   const solo = corrida('supervisado', ['F4', 'F5', 'F6', 'F7', 'F8', 'F9']);
   iniciarFase(solo, 'F3', 'ag-F3');
   assert.doesNotMatch(cerrarFase(solo, 'F3', {}, ok), /pull request|aprobar_plan/);

@@ -7,7 +7,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ErrorAzure, crearPr, htmlATexto, leerItem, markdownItem, parsearRemoto, probar, ramas } from '../lib/azure.mjs';
 import { diff } from '../lib/git.mjs';
-import { bloqueoPr, crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { bloqueoPr, crearPrCorrida, entregarCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearCorrida, guardar } from '../lib/estado.mjs';
 import { evaluar, validar } from '../lib/contrato.mjs';
 import { registrarAceptacion } from '../lib/aceptacion.mjs';
@@ -209,6 +209,45 @@ test('PR de la corrida: rama de feature desde develop, commit solo de lo elegido
   assert.equal(post.sourceRefName, 'refs/heads/feature/77-agregar-url-del-pdf');
   const guardado = JSON.parse(fs.readFileSync(path.join(r.proyecto, '.pipeline-de-desarrollo', 'runs', e.runId, 'estado.json'), 'utf8'));
   assert.equal(guardado.pr.id, 5);
+});
+
+test('entrega sin PR: solo commit local, luego push; nunca a una rama protegida; el PR posterior sube la rama', async (t) => {
+  await mock(t);
+  const r = repo(t);
+  process.env.PDD_HOME = path.join(r.raiz, 'datos');
+  fs.writeFileSync(path.join(r.proyecto, 'src', 'A.java'), 'class A { String url; }\n');
+  fs.writeFileSync(path.join(r.proyecto, 'README.md'), 'cambio ajeno\n');
+  const e = corridaLista(r.proyecto);
+  await assert.rejects(() => entregarCorrida(e, { modo: 'push', archivos: ['src/A.java'] }), /aceptación/);
+  registrarAceptacion(e, { criterios: { GLOBAL: { estado: 'ok' } }, por: 'ana' });
+  await assert.rejects(() => entregarCorrida(e, { modo: 'push', origen: 'develop', archivos: ['src/A.java'] }), /no subo cambios directo/);
+  const rama = 'feature/77-agregar-url-del-pdf';
+  const remota = () => r.g(r.raiz, `--git-dir=${r.bare}`, 'branch', '--list', rama);
+
+  const c = await entregarCorrida(e, { modo: 'commit', archivos: ['src/A.java'] });
+  assert.equal(c.rama, rama);
+  assert.equal(r.g(r.proyecto, 'log', '-1', '--format=%s'), '77 Agregar URL del PDF');
+  assert.match(r.g(r.proyecto, 'status', '--porcelain'), /M README\.md/);
+  assert.equal(remota(), '', 'solo commit: la rama no se sube');
+
+  const guardado = () => JSON.parse(fs.readFileSync(path.join(r.proyecto, '.pipeline-de-desarrollo', 'runs', e.runId, 'estado.json'), 'utf8'));
+  const pr = await crearPrCorrida(guardado(), { destino: 'develop', archivos: [] });
+  assert.equal(pr.id, 5);
+  assert.ok(remota(), 'el PR después de un commit local sube la rama');
+});
+
+test('entrega con push: commit de lo elegido y push a la rama, sin PR', async (t) => {
+  const pedidos = await mock(t);
+  const r = repo(t);
+  process.env.PDD_HOME = path.join(r.raiz, 'datos');
+  fs.writeFileSync(path.join(r.proyecto, 'src', 'A.java'), 'class A { String url; }\n');
+  const e = corridaLista(r.proyecto);
+  registrarAceptacion(e, { criterios: { GLOBAL: { estado: 'ok' } }, por: 'ana' });
+  const en = await entregarCorrida(e, { modo: 'push', origen: 'feature/solo-push', archivos: ['src/A.java'] });
+  assert.equal(en.modo, 'push');
+  assert.ok(r.g(r.raiz, `--git-dir=${r.bare}`, 'branch', '--list', 'feature/solo-push'));
+  assert.equal(pedidos.filter((x) => x.metodo === 'POST').length, 0, 'no crea PR');
+  assert.ok(fs.existsSync(path.join(r.proyecto, '.pipeline-de-desarrollo', 'runs', e.runId, 'entrega.json')));
 });
 
 test('sin code review aprobado no hay PR', async (t) => {

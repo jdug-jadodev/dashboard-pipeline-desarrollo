@@ -8,13 +8,13 @@ import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
-import { activa, agregarFases, ajustar, aprobar, sumarSesion, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
+import { activa, agregarFases, ajustar, aprobar, sumarSesion, TEXTO_ENTREGA, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
 import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
-import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { crearPrCorrida, entregarCorrida, prepararPr } from '../lib/pr.mjs';
 import { ARCHIVOS as ARCHIVOS_PRUEBAS, crearPlantillas, fijarDatosPrueba, fijarEnv, fijarTablas, partirLista } from '../lib/pruebas-manuales.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
@@ -869,6 +869,45 @@ async function prCmd(o) {
   }
 }
 
+// Cómo se entrega esta corrida al final: pr (por defecto), push (commit y push sin PR) o commit (solo commit local).
+function entregaCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const modo = String(o._[1] ?? '').toLowerCase();
+  if (!TEXTO_ENTREGA[modo]) {
+    console.log(`Entrega de ${e.runId}: ${e.modoEntrega ?? 'pr'} (${TEXTO_ENTREGA[e.modoEntrega ?? 'pr']})\nUso: pdd entrega pr|push|commit [--corrida <id>]`);
+    if (o._[1]) process.exitCode = 1;
+    return;
+  }
+  if (e.pr?.url) { console.log(`La corrida ya tiene PR: ${e.pr.url}`); process.exitCode = 1; return; }
+  e.modoEntrega = modo;
+  guardar(e);
+  console.log(`✓ Entrega de ${e.runId}: ${TEXTO_ENTREGA[modo]}. El usuario la confirma en el dashboard (Aceptación y entrega) después de aceptar la funcionalidad.`);
+}
+
+// Solo el usuario: el hook niega este comando a los agentes.
+async function entregarCmd(o) {
+  const e = cargar(o);
+  if (!e) return;
+  const modo = String(typeof o.modo === 'string' ? o.modo : e.modoEntrega ?? 'pr').toLowerCase();
+  if (modo === 'pr') return prCmd(o);
+  if (!['push', 'commit'].includes(modo)) { console.log('Uso: pdd entregar [--modo pr|push|commit] [--origen <rama>] [--titulo "..."] [--todos]'); process.exitCode = 1; return; }
+  const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
+  const p = await prepararPr(e, eventos);
+  if (p.bloqueo) { console.log(`No se puede entregar: ${p.bloqueo}`); process.exitCode = 1; return; }
+  const archivos = p.archivos.filter((a) => o.todos || a.delRun).map((a) => a.ruta);
+  try {
+    await servidorArriba();
+    const r = await entregarCorrida(e, { modo, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos });
+    const ev = { evento: 'entregaHecha', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', modo, rama: r.rama, commit: r.commit, archivos: r.archivos };
+    await (e.sessionId ? publicar(ev) : enviar(ev));
+    console.log(`✓ Commit ${r.commit} en ${r.rama}${modo === 'push' ? ' y push a origin' : ' (local, sin push)'} · ${r.archivos.length} archivo(s)`);
+  } catch (err) {
+    console.log(`✗ No se pudo entregar: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
 // Solo el usuario: el hook niega este comando a los agentes.
 async function escrituraCmd(o) {
   const e = cargar(o);
@@ -908,6 +947,8 @@ const AYUDA = `pdd <comando>
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
   consumo [--json]         tokens y créditos por fase, agente e intento (sesiones de Copilot CLI)
   pr [--destino <rama>] [--origen <rama>] [--titulo "..."] [--todos]   commit, push y pull request en Azure DevOps
+  entrega pr|push|commit           cómo se entrega esta corrida (por defecto: "entrega" del .yml, o pr)
+  entregar [--modo push|commit] [--origen <rama>] [--titulo "..."] [--todos]   entrega sin PR: commit y push, o solo commit (solo el usuario)
   cerrar [--motivo "..."]  cierra la corrida actual
   abrir                    abre el dashboard
   detectar                 lista agentes y la configuración resuelta
@@ -921,7 +962,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, entrega: entregaCmd, entregar: entregarCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

@@ -8,7 +8,7 @@ import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { conversacion, desdeConversacion, mensajesCopilot } from '../lib/conversacion.mjs';
 import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permitirEscritura, reanudar, revocarEscritura } from '../lib/control.mjs';
-import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { crearPrCorrida, entregarCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearVigia } from '../lib/esperas.mjs';
 import { crearAlarma, guardarPreferencias, preferencias } from '../lib/alarma.mjs';
 import { criteriosParaAceptar, registrarAceptacion } from '../lib/aceptacion.mjs';
@@ -311,18 +311,25 @@ async function manejar(req, res) {
     const eventos = eventosDe(e, e.creada);
     if (req.method === 'GET') return responder(res, 200, { ...(await prepararPr(e, eventos)), enCurso: creandoPr.has(e.runId) });
     if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
-    if (creandoPr.has(e.runId)) return responder(res, 409, { error: 'ya se está creando el PR de esta corrida' });
+    if (creandoPr.has(e.runId)) return responder(res, 409, { error: 'ya se está entregando esta corrida' });
     const datos = json((await cuerpo(req, 256 * 1024)).toString('utf8')) ?? {};
     creandoPr.add(e.runId);
     const base = { t: new Date().toISOString(), corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'cierre' };
     try {
+      if (['push', 'commit'].includes(datos.modo)) {
+        const r = await entregarCorrida(e, datos);
+        const ev = { ...base, evento: 'entregaHecha', t: new Date().toISOString(), modo: r.modo, rama: r.rama, commit: r.commit, archivos: r.archivos };
+        if (e.sessionId) registrar(ev);
+        emitir('evento', ev);
+        return responder(res, 200, r);
+      }
       const pr = await crearPrCorrida(e, datos);
       const ev = { ...base, evento: 'prCreado', t: new Date().toISOString(), pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
       if (e.sessionId) registrar(ev);
       emitir('evento', ev);
       return responder(res, 200, pr);
     } catch (err) {
-      const ev = { ...base, evento: 'prFallido', t: new Date().toISOString(), motivo: String(err.message ?? err) };
+      const ev = { ...base, evento: 'prFallido', t: new Date().toISOString(), modo: datos.modo ?? 'pr', motivo: String(err.message ?? err) };
       if (e.sessionId) registrar(ev);
       emitir('evento', ev);
       return responder(res, 409, { error: ev.motivo });
