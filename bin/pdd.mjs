@@ -9,12 +9,13 @@ import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizPr
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
 import { activa, agregarFases, ajustar, aprobar, sumarSesion, TEXTO_ENTREGA, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
-import { comandoDe, verificarFase } from '../lib/verificar.mjs';
+import { planVerificacion, verificarRepos } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
 import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
-import { crearPrCorrida, entregarCorrida, prepararPr } from '../lib/pr.mjs';
+import { crearPrCorrida, entregarCorrida, entregarTodo, prepararPr } from '../lib/pr.mjs';
+import { esMultiRepo } from '../lib/repos.mjs';
 import { ARCHIVOS as ARCHIVOS_PRUEBAS, crearPlantillas, fijarDatosPrueba, fijarEnv, fijarTablas, partirLista } from '../lib/pruebas-manuales.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
@@ -405,18 +406,19 @@ async function verificarCmd(o) {
     console.log(`${faseId} está ${e.fases[faseId].estado}. ${siguiente(e)}`);
     return;
   }
-  const comando = comandoDe(e.proyecto, faseId, e.comandos);
-  if (!comando) {
+  const plan = planVerificacion(e, faseId);
+  if (!plan.length) {
     console.log(`No sé cómo ${faseId === 'F5' ? 'compilar' : 'ejecutar las pruebas de'} este proyecto. Agrega "${faseId === 'F5' ? 'compilar' : 'probar'}: <comando>" en ${NOMBRE_CONFIG} y vuelve a ejecutar pdd verificar.`);
     process.exitCode = 1;
     return;
   }
+  const comando = { cmd: plan.map((p) => (p.nombre ? `[${p.nombre}] ${p.comando.cmd}` : p.comando.cmd)).join(' ; ') };
   const log = path.join(dirCorrida(e.proyecto, e.runId), `${faseId}.verificacion.log`);
   await servidorArriba();
   const persistir = (ev) => (e.sessionId ? publicar(ev) : enviar(ev));
   await persistir({ evento: 'verificacionIniciada', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, fase: faseId, proyecto: e.proyecto, comando: comando.cmd });
   console.log(`Verificando ${faseId}: ${comando.cmd}\n(log: ${log})`);
-  const r = await verificarFase(e, faseId, comando, log);
+  const r = await verificarRepos(e, faseId, plan, log);
   if (r.entorno) {
     e.fases[faseId].verificacion = r.verificacion;
     guardar(e);
@@ -837,11 +839,55 @@ async function itemCmd(o) {
   }
 }
 
+// Corrida de varios repos: --repo <nombre> entrega uno; sin --repo (o --repo todos) entrega todos con la misma rama.
+function repoPedido(o, e) {
+  const nombre = typeof o.repo === 'string' ? o.repo : undefined;
+  if (nombre && nombre.toLowerCase() !== 'todos') return { nombre };
+  return { todos: esMultiRepo(e) };
+}
+
+async function entregarTodosCmd(o, e, eventos, modo) {
+  const p = await prepararPr(e, eventos);
+  if (p.bloqueo) { console.log(`No se puede entregar: ${p.bloqueo}`); process.exitCode = 1; return; }
+  if (modo === 'pr' && typeof o.destino !== 'string') {
+    console.log([
+      `Falta --destino (se usa la misma en todos los repos)${p.porDefecto ? `; por defecto en ${p.repo}: ${p.porDefecto}` : ''}.`,
+      `Rama origen común propuesta: ${p.ramaComun}`,
+      'Repos de la corrida:',
+      ...p.repos.map((r) => `  ${r.nombre.padEnd(30)} rama ${r.ramaActual} · ${r.cambios} cambio(s), ${r.delRun} de la corrida${r.pr ? ` · PR ${r.pr.url}` : r.entrega ? ` · entregado (${r.entrega.modo} ${r.entrega.commit})` : ''}`),
+      '',
+      'Uso: pdd entregar --modo pr --destino <rama> [--origen <rama>] [--titulo "..."]  (o --repo <nombre> para uno solo)',
+    ].join('\n'));
+    process.exitCode = 2;
+    return;
+  }
+  await servidorArriba();
+  const publicarRes = async (x, m) => {
+    const ev = m === 'pr'
+      ? { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', repo: x.repo, pr: x.id, url: x.url, origen: x.origen, destino: x.destino, existente: Boolean(x.existente), archivos: x.archivos }
+      : { evento: 'entregaHecha', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', repo: x.repo, modo: m, rama: x.rama, commit: x.commit, archivos: x.archivos };
+    await (e.sessionId ? publicar(ev) : enviar(ev));
+  };
+  const linea = (x) => (x.url ? `  ✓ ${x.repo}: PR #${x.id} ${x.origen} → ${x.destino} ${x.url}` : `  ✓ ${x.repo}: commit ${x.commit} en ${x.rama}${modo === 'push' ? ' y push' : ' (local)'} · ${x.archivos.length} archivo(s)`);
+  try {
+    const r = await entregarTodo(e, { modo, origen: typeof o.origen === 'string' ? o.origen : p.ramaComun, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, destino: o.destino }, eventos);
+    for (const x of r.resultados) await publicarRes(x, modo);
+    console.log([`✓ Entregados ${r.resultados.length} repo(s) en la rama ${r.rama}:`, ...r.resultados.map(linea)].join('\n'));
+  } catch (err) {
+    for (const x of (err.resultados ?? []).filter((y) => y.ok)) await publicarRes(x, modo);
+    console.log(`✗ No se pudo entregar todo: ${err.message}`);
+    process.exitCode = 1;
+  }
+}
+
 async function prCmd(o) {
   const e = cargar(o);
   if (!e) return;
   const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
-  const p = await prepararPr(e, eventos);
+  const pedido = repoPedido(o, e);
+  if (pedido.todos) return entregarTodosCmd(o, e, eventos, 'pr');
+  let p;
+  try { p = await prepararPr(e, eventos, { repo: pedido.nombre }); } catch (err) { console.log(err.message); process.exitCode = 1; return; }
   if (p.pr?.url) { console.log(`La corrida ya tiene PR #${p.pr.id}: ${p.pr.url}`); return; }
   if (p.bloqueo || p.error) { console.log(`No se puede crear el PR: ${p.bloqueo ?? p.error}`); process.exitCode = 1; return; }
   if (typeof o.destino !== 'string') {
@@ -859,8 +905,8 @@ async function prCmd(o) {
   const archivos = p.archivos.filter((a) => o.todos || a.delRun).map((a) => a.ruta);
   try {
     await servidorArriba();
-    const pr = await crearPrCorrida(e, { destino: o.destino, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos });
-    const ev = { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
+    const pr = await crearPrCorrida(e, { destino: o.destino, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos, repo: pedido.nombre });
+    const ev = { evento: 'prCreado', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', ...(pr.repo ? { repo: pr.repo } : {}), pr: pr.id, url: pr.url, origen: pr.origen, destino: pr.destino, existente: Boolean(pr.existente), archivos: pr.archivos };
     await (e.sessionId ? publicar(ev) : enviar(ev));
     console.log(`✓ PR #${pr.id} ${pr.existente ? 'ya existía' : 'creado'}: ${pr.origen} → ${pr.destino}\n${pr.url}`);
   } catch (err) {
@@ -891,15 +937,18 @@ async function entregarCmd(o) {
   if (!e) return;
   const modo = String(typeof o.modo === 'string' ? o.modo : e.modoEntrega ?? 'pr').toLowerCase();
   if (modo === 'pr') return prCmd(o);
-  if (!['push', 'commit'].includes(modo)) { console.log('Uso: pdd entregar [--modo pr|push|commit] [--origen <rama>] [--titulo "..."] [--todos]'); process.exitCode = 1; return; }
+  if (!['push', 'commit'].includes(modo)) { console.log('Uso: pdd entregar [--modo pr|push|commit] [--origen <rama>] [--titulo "..."] [--todos] [--repo <nombre>|todos]'); process.exitCode = 1; return; }
   const eventos = e.sessionId ? leerSesion(e.sessionId, e.creada) : [];
-  const p = await prepararPr(e, eventos);
+  const pedido = repoPedido(o, e);
+  if (pedido.todos) return entregarTodosCmd(o, e, eventos, modo);
+  let p;
+  try { p = await prepararPr(e, eventos, { repo: pedido.nombre }); } catch (err) { console.log(err.message); process.exitCode = 1; return; }
   if (p.bloqueo) { console.log(`No se puede entregar: ${p.bloqueo}`); process.exitCode = 1; return; }
   const archivos = p.archivos.filter((a) => o.todos || a.delRun).map((a) => a.ruta);
   try {
     await servidorArriba();
-    const r = await entregarCorrida(e, { modo, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos });
-    const ev = { evento: 'entregaHecha', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', modo, rama: r.rama, commit: r.commit, archivos: r.archivos };
+    const r = await entregarCorrida(e, { modo, origen: typeof o.origen === 'string' ? o.origen : p.origen, titulo: typeof o.titulo === 'string' ? o.titulo : p.titulo, archivos, repo: pedido.nombre });
+    const ev = { evento: 'entregaHecha', t: new Date().toISOString(), sesion: e.sessionId, corrida: e.runId, proyecto: e.proyecto, fase: 'cierre', ...(r.repo ? { repo: r.repo } : {}), modo, rama: r.rama, commit: r.commit, archivos: r.archivos };
     await (e.sessionId ? publicar(ev) : enviar(ev));
     console.log(`✓ Commit ${r.commit} en ${r.rama}${modo === 'push' ? ' y push a origin' : ' (local, sin push)'} · ${r.archivos.length} archivo(s)`);
   } catch (err) {
@@ -946,9 +995,9 @@ const AYUDA = `pdd <comando>
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
   consumo [--json]         tokens y créditos por fase, agente e intento (sesiones de Copilot CLI)
-  pr [--destino <rama>] [--origen <rama>] [--titulo "..."] [--todos]   commit, push y pull request en Azure DevOps
+  pr [--destino <rama>] [--origen <rama>] [--titulo "..."] [--todos] [--repo <nombre>|todos]   commit, push y pull request en Azure DevOps (varios repos: uno o todos con la misma rama)
   entrega pr|push|commit           cómo se entrega esta corrida (por defecto: "entrega" del .yml, o pr)
-  entregar [--modo push|commit] [--origen <rama>] [--titulo "..."] [--todos]   entrega sin PR: commit y push, o solo commit (solo el usuario)
+  entregar [--modo push|commit] [--origen <rama>] [--titulo "..."] [--todos] [--repo <nombre>|todos]   entrega sin PR: commit y push, o solo commit (solo el usuario)
   cerrar [--motivo "..."]  cierra la corrida actual
   abrir                    abre el dashboard
   detectar                 lista agentes y la configuración resuelta

@@ -7,7 +7,9 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ErrorAzure, crearPr, htmlATexto, leerItem, markdownItem, parsearRemoto, probar, ramas } from '../lib/azure.mjs';
 import { diff } from '../lib/git.mjs';
-import { bloqueoPr, crearPrCorrida, entregarCorrida, prepararPr } from '../lib/pr.mjs';
+import { bloqueoPr, crearPrCorrida, entregarCorrida, entregarTodo, prepararPr } from '../lib/pr.mjs';
+import { diffRepos, esMultiRepo, nombreRepo, sumarRepos } from '../lib/repos.mjs';
+import { planVerificacion } from '../lib/verificar.mjs';
 import { crearCorrida, guardar } from '../lib/estado.mjs';
 import { evaluar, validar } from '../lib/contrato.mjs';
 import { registrarAceptacion } from '../lib/aceptacion.mjs';
@@ -118,10 +120,10 @@ test('crearPr enlaza el work item y, si el PR ya existe, devuelve el activo', as
 });
 
 // Repositorio real con un remoto bare; la URL de origin apunta a Azure y el push va al bare.
-function repo(t) {
-  const raiz = fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-git-'));
-  const proyecto = path.join(raiz, 'proyecto');
-  const bare = path.join(raiz, 'remoto.git');
+function repo(t, nombre = 'proyecto', raizDada = null) {
+  const raiz = raizDada ?? fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-git-'));
+  const proyecto = path.join(raiz, nombre);
+  const bare = path.join(raiz, `${nombre === 'proyecto' ? 'remoto' : nombre}.git`);
   const g = (cwd, ...args) => {
     const r = spawnSync('git', args, { cwd, encoding: 'utf8' });
     assert.equal(r.status, 0, r.stderr);
@@ -141,7 +143,7 @@ function repo(t) {
   g(proyecto, 'remote', 'add', 'origin', 'https://dev.azure.com/miorg/Mi%20Proyecto/_git/mi-repo');
   g(proyecto, 'remote', 'set-url', '--push', 'origin', bare);
   g(proyecto, 'push', '-q', 'origin', 'develop');
-  t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
+  if (!raizDada) t.after(() => fs.rmSync(raiz, { recursive: true, force: true }));
   return { raiz, proyecto, bare, g };
 }
 
@@ -248,6 +250,56 @@ test('entrega con push: commit de lo elegido y push a la rama, sin PR', async (t
   assert.ok(r.g(r.raiz, `--git-dir=${r.bare}`, 'branch', '--list', 'feature/solo-push'));
   assert.equal(pedidos.filter((x) => x.metodo === 'POST').length, 0, 'no crea PR');
   assert.ok(fs.existsSync(path.join(r.proyecto, '.pipeline-de-desarrollo', 'runs', e.runId, 'entrega.json')));
+});
+
+test('corrida de varios repos: suma los editados, diff y verificación por repo, "Entregar todo" con la misma rama y sin tocar nada si uno no se puede', async (t) => {
+  await mock(t);
+  const back = repo(t, 'back');
+  const front = repo(t, 'front', back.raiz);
+  const ws = back.raiz;
+  process.env.PDD_HOME = path.join(ws, 'datos');
+  fs.writeFileSync(path.join(back.proyecto, 'src', 'A.java'), 'class A { String url; }\n');
+  fs.writeFileSync(path.join(back.proyecto, 'build.gradle'), 'plugins {}\n');
+  fs.writeFileSync(path.join(front.proyecto, 'package.json'), '{"scripts":{"test":"echo ok"}}\n');
+  fs.writeFileSync(path.join(front.proyecto, 'pnpm-lock.yaml'), 'lockfileVersion: 9\n');
+  const e = corridaLista(ws);
+  assert.equal(esMultiRepo(e), false);
+  const nuevos = sumarRepos(e, [path.join(back.proyecto, 'src', 'A.java'), path.join(front.proyecto, 'package.json'), path.join(ws, 'notas.md'), path.join(back.proyecto, 'README.md')]);
+  assert.deepEqual(nuevos.map(nombreRepo), ['back', 'front'], 'solo repos git, sin duplicar');
+  guardar(e);
+  assert.ok(esMultiRepo(e));
+
+  const d = diffRepos(e);
+  assert.match(d.texto, /\+\+\+ b\/back\/src\/A\.java/);
+  assert.match(d.texto, /\+\+\+ b\/front\/package\.json/);
+  assert.deepEqual([...new Set(d.archivos.map((a) => a.repo))], ['back', 'front']);
+  assert.deepEqual(planVerificacion(e, 'F6').map((x) => `${x.nombre}:${x.comando.tipo}`), ['back:gradle', 'front:pnpm']);
+  assert.match(planVerificacion(e, 'F5')[1].comando.cmd, /^pnpm run build --if-present$/);
+
+  registrarAceptacion(e, { criterios: { GLOBAL: { estado: 'ok' } }, por: 'ana' });
+  await assert.rejects(() => entregarTodo(e, { modo: 'push', origen: 'develop' }), /no subo cambios directo/);
+  front.g(front.proyecto, 'remote', 'set-url', 'origin', 'https://github.com/x/front.git');
+  await assert.rejects(() => entregarTodo(e, { modo: 'pr', destino: 'develop' }), /front: el remoto origin no es de Azure DevOps/);
+  assert.equal(back.g(back.proyecto, 'rev-parse', '--abbrev-ref', 'HEAD'), 'develop', 'si un repo no se puede, no toca ninguno');
+  assert.match(back.g(back.proyecto, 'status', '--porcelain'), /M src\/A\.java/);
+
+  const r = await entregarTodo(e, { modo: 'push' });
+  const rama = 'feature/77-agregar-url-del-pdf';
+  assert.deepEqual(r.resultados.map((x) => `${x.repo}:${x.rama}`), [`back:${rama}`, `front:${rama}`]);
+  for (const x of [back, front]) {
+    assert.ok(x.g(x.raiz, `--git-dir=${x.bare}`, 'branch', '--list', rama), `la rama quedó en el remoto de ${path.basename(x.proyecto)}`);
+    assert.equal(x.g(x.proyecto, 'log', '-1', '--format=%s'), '77 Agregar URL del PDF');
+  }
+  const g = JSON.parse(fs.readFileSync(path.join(ws, '.pipeline-de-desarrollo', 'runs', e.runId, 'estado.json'), 'utf8'));
+  assert.equal(g.porRepo.back.entrega.modo, 'push');
+  assert.equal(g.porRepo.front.entrega.rama, rama);
+  assert.equal(g.entrega.repo, 'front');
+  assert.equal(g.pr, undefined);
+  const p = await prepararPr(g, [], { repo: 'back' });
+  assert.equal(p.repo, 'back');
+  assert.equal(p.entrega.rama, rama);
+  assert.deepEqual(p.repos.map((x) => `${x.nombre}:${Boolean(x.entrega)}`), ['back:true', 'front:true']);
+  await assert.rejects(() => prepararPr(g, [], { repo: 'otro' }), /no es parte de esta corrida/);
 });
 
 test('sin code review aprobado no hay PR', async (t) => {

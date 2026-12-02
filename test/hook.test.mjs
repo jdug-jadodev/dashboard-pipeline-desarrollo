@@ -93,6 +93,11 @@ test('flujo completo con hooks: gates, contrato, aprobación, reintento y cierre
   assert.deepEqual(hook(p, 'preToolUse', tarea(runId, 'F5', 'builder')), {});
   assert.deepEqual(hook(p, 'preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } }), {});
   hook(p, 'postToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' }, toolResult: { resultType: 'success', textResultForLlm: 'ok' } });
+  assert.equal(estado(p, runId).repos, undefined, 'editar en el propio repo no suma repos');
+  const front = path.join(p.raiz, 'front');
+  fs.mkdirSync(path.join(front, '.git'), { recursive: true });
+  assert.deepEqual(hook(p, 'preToolUse', { toolName: 'create', toolArgs: { path: path.join(front, 'src', 'app.ts'), file_text: 'x' } }), {});
+  assert.deepEqual(estado(p, runId).repos, [p.proyecto, front], 'el repo hermano del workspace se suma a la corrida al editarlo');
   hook(p, 'subagentStop', { agentName: 'builder', response: bloque({ fase: 'F5', status: 'completed', summary: 'hecho', data: { archivos: ['src/A.java'], compila: true } }) });
 
   hook(p, 'preToolUse', tarea(runId, 'F6', 'ranger'));

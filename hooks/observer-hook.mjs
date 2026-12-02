@@ -6,7 +6,7 @@ import { fase as defFase } from '../lib/fases.mjs';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
 import { instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
 import { evidenciaCriterios, prepararCarpetas } from '../lib/verificar.mjs';
-import { diff } from '../lib/git.mjs';
+import { diffRepos, nombreRepo, sumarRepos } from '../lib/repos.mjs';
 import { consolidar, leerRegistro } from '../lib/pruebas-manuales.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
@@ -336,9 +336,10 @@ function preToolUse(p, ctx) {
     }
     if (faseId === 'F8') {
       try {
-        const d = diff(ctx.proyecto);
+        const d = diffRepos(estado);
         fs.writeFileSync(path.join(dirCorrida(ctx.proyecto, runId), 'F8.diff'), d.texto || '(sin cambios respecto a HEAD)\n');
         estado.fases.F8.diff = { archivos: d.archivos.length, bytes: d.texto.length };
+        if (d.archivos.some((a) => a.repo)) estado.fases.F8.diff.repos = [...new Set(d.archivos.map((a) => a.repo))];
       } catch { /* sin git: el revisor lee los archivos del plan */ }
     }
     guardar(estado);
@@ -366,9 +367,11 @@ function preToolUse(p, ctx) {
   }
   if (r.ok) {
     const fa = estado.faseActiva;
-    if (RE_EDICION.test(herramienta) && ['F5', 'F6'].includes(fa) && estado.fases[fa]) {
-      estado.fases[fa].ediciones = (estado.fases[fa].ediciones ?? 0) + 1;
-      guardar(estado);
+    if (RE_EDICION.test(herramienta)) {
+      const nuevos = sumarRepos(estado, (ctx.extra.archivos ?? []).map((a) => path.resolve(ctx.cwd ?? ctx.proyecto, a)));
+      if (nuevos.length) ctx.extra.reposNuevos = nuevos.map(nombreRepo);
+      if (['F5', 'F6'].includes(fa) && estado.fases[fa]) estado.fases[fa].ediciones = (estado.fases[fa].ediciones ?? 0) + 1;
+      if (nuevos.length || ['F5', 'F6'].includes(fa)) guardar(estado);
     }
     return {};
   }
@@ -559,7 +562,7 @@ export async function procesar(evento, p) {
   const proyecto = raizProyecto(cwd);
   const sesion = p.sessionId ?? p.session_id ?? null;
   const padre = p.parentAgentId ?? p.parent_agent_id ?? null;
-  const ctx = { proyecto, sesion, padre, estado: cargarActual(proyecto), extra: { proyecto } };
+  const ctx = { proyecto, cwd, sesion, padre, estado: cargarActual(proyecto), extra: { proyecto } };
   let salida = null;
   try {
     if (evento === 'preToolUse') salida = await retener(p, ctx);

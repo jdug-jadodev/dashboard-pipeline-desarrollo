@@ -166,7 +166,7 @@ function aviso(d) {
   if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
   const pr = e.pr?.url
     ? ` <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">PR #${esc(e.pr.id)}</a> → ${esc(e.pr.destino)}.`
-    : e.entrega ? ` Entregada: commit ${esc(e.entrega.commit)} en ${esc(e.entrega.rama)}${e.entrega.modo === 'push' ? ' (con push)' : ' (local)'}.${e.aceptacion?.pendientes ? ` ⏭ ${e.aceptacion.pendientes} criterio(s) para después. <button class="btn sec" data-tab="acep">Probar los pendientes</button>` : ''}`
+    : e.entrega ? ` Entregada${textoEntregas(e)}${e.entrega.modo === 'push' ? ' (con push)' : ' (local)'}.${e.aceptacion?.pendientes ? ` ⏭ ${e.aceptacion.pendientes} criterio(s) para después. <button class="btn sec" data-tab="acep">Probar los pendientes</button>` : ''}`
       : e.aceptacion?.aceptada ? ` Funcionalidad aceptada: ya puedes entregar (${esc(MODOS_ENTREGA.find(([v]) => v === (e.modoEntrega ?? 'pr'))[2].toLowerCase())}). <button class="btn sec" data-tab="acep">Entregar</button>`
         : ' Prueba la funcionalidad y registra la aceptación antes de entregar. <button class="btn sec" data-tab="acep">Aceptación y entrega</button>';
   if (e.estado === 'cerrada') return `<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.${pr}</div>`;
@@ -816,21 +816,31 @@ async function registrarAceptacionDesdeDashboard() {
   refrescar();
 }
 
+// Multi-repo: un commit por repo; con un solo repo, el de la corrida.
+function textoEntregas(e) {
+  const hechas = Object.entries(e.porRepo ?? {}).filter(([, x]) => x.entrega);
+  if (hechas.length < 2) return `: commit ${esc(e.entrega.commit)} en ${esc(e.entrega.rama)}`;
+  return ` en ${hechas.length} repos (${hechas.map(([n, x]) => `${esc(n)} ${esc(x.entrega.commit)}`).join(', ')}) · rama ${esc(e.entrega.rama)}`;
+}
+
 // ---------- pull request ----------
 
 function cargarPr(e) {
   const runId = e.runId;
-  const clave = `${runId}:${e.estado}:${e.fases.F8?.estado}:${e.aceptacion?.fecha ?? ''}:${e.entrega?.fecha ?? ''}`;
+  const repoSel = vista.borrador.prRepoRun === runId ? vista.borrador.prRepo ?? '' : '';
+  const clave = `${runId}:${repoSel}:${e.estado}:${e.fases.F8?.estado}:${e.aceptacion?.fecha ?? ''}:${e.entrega?.fecha ?? ''}:${e.pr?.fecha ?? ''}`;
   if (vista.pr?.clave === clave) return;
   vista.pr = { runId, clave, cargando: true };
-  api(`/api/corridas/${encodeURIComponent(runId)}/pr`)
+  api(`/api/corridas/${encodeURIComponent(runId)}/pr${repoSel ? `?repo=${encodeURIComponent(repoSel)}` : ''}`)
     .then((datos) => {
       vista.pr = { runId, clave, datos };
       const b = vista.borrador;
+      // Rama, destino y título son comunes a todos los repos; los archivos son del repo elegido.
       if (b.prRun !== runId) {
-        Object.assign(b, { prRun: runId, prDestino: datos.porDefecto ?? '', prOrigen: datos.origen ?? '', prTitulo: datos.titulo ?? '' });
-        b.prArchivos = datos.archivos.filter((a) => a.delRun).map((a) => a.ruta);
+        Object.assign(b, { prRun: runId, prDestino: datos.porDefecto ?? '', prOrigen: datos.ramaComun ?? datos.origen ?? '', prTitulo: datos.titulo ?? '' });
       } else if (!b.prDestino && datos.porDefecto) b.prDestino = datos.porDefecto;
+      const llave = `${runId}:${datos.repo ?? ''}`;
+      if (b.prArchRun !== llave) Object.assign(b, { prArchRun: llave, prArchivos: datos.archivos.filter((a) => a.delRun).map((a) => a.ruta) });
     })
     .catch((err) => { vista.pr = { runId, clave, error: err.message }; })
     .finally(() => renderConservando());
@@ -849,18 +859,31 @@ function resultadoEntrega(en) {
   return `${veredicto('ok', '✓', subido ? 'Commit y push hechos' : 'Commit local hecho', `commit ${esc(en.commit)} · ${en.archivos.length} archivo(s) · ${esc(cuando(en.fecha))}`)}${ramas}<details class="grupo"><summary>📄 ${esc(en.mensaje)}</summary><div class="sutil">${en.archivos.map((a) => `<code>${esc(a)}</code>`).join(' ')}</div></details>`;
 }
 
+const estadoRepo = (r) => (r.pr?.url ? `🔀 PR #${r.pr.id}` : r.entrega ? `${r.entrega.modo === 'push' ? '⬆ push' : '💾 commit'} ${r.entrega.commit}` : r.cambios ? `${r.cambios} cambio(s) sin entregar` : 'sin cambios');
+const reposPendientes = (d) => (d.repos ?? []).filter((r) => !r.pr?.url && r.cambios > 0);
+
+function prsDeRepos(pr) {
+  return `<div class="card pr-card"><div class="card-t">🔀 Pull requests (${pr.repos.length} repos)</div>${veredicto('ok', '✓', 'Todos los repos tienen PR', esc(cuando(pr.fecha)))}${pr.repos.map((x) => `<div class="sutil">📁 <b>${esc(x.repo)}</b> · <a href="${esc(x.url)}" target="_blank" rel="noopener">PR #${esc(x.id)} ↗</a></div>`).join('')}</div>`;
+}
+
+function reposEntrega(d) {
+  return `<h5>Repositorios de la corrida (${d.repos.length})</h5><div class="repos-ent">${d.repos.map((r) => `<button class="repo-ent${r.nombre === d.repo ? ' on' : ''}" data-pr="repo" data-repo="${esc(r.nombre)}" title="${esc(r.ruta)}"><b>📁 ${esc(r.nombre)}</b><em>🌿 ${esc(r.ramaActual ?? '—')} · ${esc(estadoRepo(r))}</em></button>`).join('')}</div><div class="sutil">La rama, el destino y el título son comunes; los archivos son los del repo elegido (<b>${esc(d.repo)}</b>).</div>`;
+}
+
 function formularioPr(e) {
   const listo = ['lista_para_cierre', 'cerrada'].includes(e.estado) || e.pr || e.entrega;
   if (!listo) return '';
   const ramas = (o, d) => `<div class="ramas"><span class="rama">🌿 ${esc(o)}</span><span class="flecha">→</span><span class="rama destino">🎯 ${esc(d)}</span></div>`;
+  if (e.pr?.url && e.pr.repos) return prsDeRepos(e.pr);
   if (e.pr?.url) {
     return `<div class="card pr-card"><div class="card-t">🔀 Pull request</div>${veredicto('ok', '✓', `PR #${esc(e.pr.id)} ${e.pr.existente ? 'ya existía' : 'creado'}`, `${e.pr.commit ? `commit ${esc(e.pr.commit)} · ` : ''}<a href="${esc(e.pr.url)}" target="_blank" rel="noopener">Abrir en Azure DevOps ↗</a>`)}${ramas(e.pr.origen, e.pr.destino)}</div>`;
   }
   const modo = modoEntrega(e);
   let html = '<div class="card pr-card"><div class="card-t">📦 Entrega</div>';
-  if (e.entrega) html += resultadoEntrega(e.entrega) + '<h5>¿Algo más?</h5>';
-  html += `<div class="modos">${MODOS_ENTREGA.map(([v, i, t, s]) => `<button class="modo${v === modo ? ' on' : ''}" data-pr="modo" data-modo="${v}"><span>${i}</span><b>${t}</b><em>${s}${v === (e.modoEntrega ?? 'pr') ? ' · configurado' : ''}</em></button>`).join('')}</div>`;
   cargarPr(e);
+  const multi = Boolean(vista.pr?.datos?.repos);
+  if (e.entrega && !multi) html += resultadoEntrega(e.entrega) + '<h5>¿Algo más?</h5>';
+  html += `<div class="modos">${MODOS_ENTREGA.map(([v, i, t, s]) => `<button class="modo${v === modo ? ' on' : ''}" data-pr="modo" data-modo="${v}"><span>${i}</span><b>${t}</b><em>${s}${v === (e.modoEntrega ?? 'pr') ? ' · configurado' : ''}</em></button>`).join('')}</div>`;
   const p = vista.pr;
   if (!p?.datos) return `${html}${p?.error ? `<div class="aviso mal">${esc(p.error)}</div>` : nada('Cargando…')}</div>`;
   const d = p.datos;
@@ -868,6 +891,11 @@ function formularioPr(e) {
   const esPr = modo === 'pr';
   if (esPr && d.error) return `${html}<div class="aviso mal">${esc(d.error)}</div><div class="sutil">Corrígelo y vuelve a abrir esta pestaña (<button class="btn sec" data-pr="recargar">↻ reintentar</button>), o entrega sin PR.</div></div>`;
   const b = vista.borrador;
+  if (multi) {
+    html += reposEntrega(d);
+    if (d.pr?.url) return `${html}${veredicto('ok', '✓', `${esc(d.repo)}: PR #${esc(d.pr.id)}`, `<a href="${esc(d.pr.url)}" target="_blank" rel="noopener">Abrir en Azure DevOps ↗</a>`)}${botonesTodo(d, modo, d.enCurso || p.creando)}</div>`;
+    if (d.entrega) html += resultadoEntrega(d.entrega);
+  }
   const omitida = e.fases.F8?.omitida || e.fases.F8?.estado === 'omitida';
   html += omitida ? '<div class="aviso espera">⚠ El code review (F8) se omitió en esta corrida: la entrega sale sin revisión automática.</div>' : '';
   html += `<div class="prf">
@@ -888,8 +916,45 @@ function formularioPr(e) {
   if (esPr) html += `<details class="grupo"><summary>👁 Vista previa de la descripción del PR</summary><div class="doc">${md(d.descripcion)}</div></details>`;
   const ocupado = d.enCurso || p.creando;
   const textos = { pr: ['🔀 Crear pull request', '⏳ Subiendo rama y creando PR…'], push: ['⬆ Hacer commit y push', '⏳ Haciendo commit y push…'], commit: ['💾 Hacer commit', '⏳ Haciendo commit…'] };
-  html += `<div class="botonera"><button class="btn ok grande" data-pr="crear"${ocupado ? ' disabled' : ''}>${textos[modo][ocupado ? 1 : 0]}</button></div></div>`;
+  const enRepo = multi ? ` en ${esc(d.repo)}` : '';
+  html += `<div class="botonera"><button class="btn ok grande" data-pr="crear"${ocupado ? ' disabled' : ''}>${textos[modo][ocupado ? 1 : 0]}${ocupado ? '' : enRepo}</button>${multi ? botonesTodo(d, modo, ocupado, true) : ''}</div></div>`;
   return html;
+}
+
+function botonesTodo(d, modo, ocupado, enLinea = false) {
+  const n = reposPendientes(d).length;
+  const texto = { pr: '🔀 PR en todos', push: '⬆ Commit y push en todos', commit: '💾 Commit en todos' }[modo];
+  const boton = `<button class="btn ok grande" data-pr="todos"${ocupado || !n ? ' disabled' : ''} title="Misma rama en cada repo con cambios; si uno no se puede, no toca ninguno">📦 Entregar todo · ${texto} (${n} repo${n === 1 ? '' : 's'})</button>`;
+  return enLinea ? boton : `<div class="botonera">${boton}</div>`;
+}
+
+async function entregarTodoDesdeDashboard() {
+  const e = vista.detalle?.estado;
+  const modo = modoEntrega(e);
+  const b = vista.borrador;
+  const d = vista.pr?.datos;
+  if (!d?.repos) return;
+  if (modo === 'pr' && !b.prDestino?.trim()) { alert('Escribe o elige la rama destino del PR (se usa la misma en todos los repos).'); return $('#pr-destino')?.focus(); }
+  if (!b.prOrigen?.trim()) { alert('Escribe la rama del commit (se usa la misma en todos los repos).'); return $('#pr-origen')?.focus(); }
+  const nombres = reposPendientes(d).map((r) => r.nombre);
+  const accion = { pr: `commit, push y PR hacia "${b.prDestino}"`, push: 'commit y push', commit: 'commit local' }[modo];
+  if (!confirm(`Entregar todo: ${accion} en la rama "${b.prOrigen}" de ${nombres.join(', ')}.\nEn cada repo van los archivos que tocó la corrida (si no identifica ninguno, todos sus cambios).\nPrimero se valida todo: si un repo no se puede entregar, no se toca ninguno. ¿Continuar?`)) return;
+  vista.pr.creando = true;
+  renderConservando();
+  try {
+    const r = await api(`/api/corridas/${encodeURIComponent(e.runId)}/pr`, {
+      method: 'POST',
+      headers: { 'x-pdd': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ todos: true, modo, destino: b.prDestino?.trim(), origen: b.prOrigen.trim(), titulo: b.prTitulo.trim() }),
+    });
+    vista.pr = null;
+    Object.assign(b, { prArchRun: null });
+    if (r?.resultados?.length) alert(`✓ Entregados: ${r.resultados.map((x) => x.repo).join(', ')}`);
+  } catch (err) {
+    alert(`No se pudo entregar todo: ${err.message}`);
+    vista.pr = null;
+  }
+  refrescar();
 }
 
 async function crearPrDesdeDashboard() {
@@ -913,9 +978,10 @@ async function crearPrDesdeDashboard() {
     await api(`/api/corridas/${encodeURIComponent(runId)}/pr`, {
       method: 'POST',
       headers: { 'x-pdd': '1', 'content-type': 'application/json' },
-      body: JSON.stringify({ modo, destino: b.prDestino?.trim(), origen: b.prOrigen.trim(), titulo: b.prTitulo.trim(), archivos }),
+      body: JSON.stringify({ modo, destino: b.prDestino?.trim(), origen: b.prOrigen.trim(), titulo: b.prTitulo.trim(), archivos, ...(vista.pr?.datos?.repos ? { repo: vista.pr.datos.repo } : {}) }),
     });
     vista.pr = null;
+    b.prArchRun = null;
   } catch (err) {
     alert(`No se pudo entregar: ${err.message}`);
     if (vista.pr) vista.pr.creando = false;
@@ -967,9 +1033,9 @@ function lineaEvento(ev) {
       color = ev.accion === 'rechazar' || ev.accion === 'detener' ? '#ef4444' : '#f59e0b'; titulo = `${t[ev.accion] ?? ev.accion} (dashboard)`; det = ev.texto ?? ''; break;
     }
     case 'retenido': color = '#f59e0b'; titulo = ev.motivo === 'pausa' ? `⏸ Agente retenido por la pausa · ${ev.herramienta ?? ''}` : '✋ Delegación de F5 retenida hasta tu decisión'; break;
-    case 'prCreado': color = '#22c55e'; titulo = `🔀 PR #${ev.pr} ${ev.existente ? 'ya existía' : 'creado'}: ${ev.origen} → ${ev.destino}`; det = [ev.url, ...(ev.archivos ?? [])].filter(Boolean).join('\n'); break;
-    case 'prFallido': color = '#ef4444'; titulo = ev.modo && ev.modo !== 'pr' ? `📦 No se pudo entregar (${ev.modo === 'push' ? 'commit y push' : 'commit'})` : '🔀 No se pudo crear el PR'; det = ev.motivo ?? ''; break;
-    case 'entregaHecha': color = '#22c55e'; titulo = `${ev.modo === 'push' ? '⬆ Commit y push' : '💾 Commit local'} ${ev.commit} en ${ev.rama}`; det = (ev.archivos ?? []).join('\n'); break;
+    case 'prCreado': color = '#22c55e'; titulo = `🔀 PR #${ev.pr} ${ev.existente ? 'ya existía' : 'creado'}: ${ev.origen} → ${ev.destino}${ev.repo ? ` · 📁 ${ev.repo}` : ''}`; det = [ev.url, ...(ev.archivos ?? [])].filter(Boolean).join('\n'); break;
+    case 'prFallido': color = '#ef4444'; titulo = `${ev.modo && ev.modo !== 'pr' ? `📦 No se pudo entregar (${ev.modo === 'push' ? 'commit y push' : 'commit'})` : '🔀 No se pudo crear el PR'}${ev.todos ? ' · entregar todo' : ev.repo ? ` · ${ev.repo}` : ''}`; det = ev.motivo ?? ''; break;
+    case 'entregaHecha': color = '#22c55e'; titulo = `${ev.modo === 'push' ? '⬆ Commit y push' : '💾 Commit local'} ${ev.commit} en ${ev.rama}${ev.repo ? ` · 📁 ${ev.repo}` : ''}`; det = (ev.archivos ?? []).join('\n'); break;
     default:
   }
   if (ev.instrucciones?.length) titulo += ` · 💬 recibió ${ev.instrucciones.length} instrucción(es)`;
@@ -1024,8 +1090,9 @@ function resumenCorrida(d) {
     f8 && ['🔍', 'Code review', corregir ? `${corregir} por corregir` : 'aprobado'],
     f9 && ['🧭', 'Pruebas manuales', `${f9.filter((x) => x.veredicto === 'cumple').length} / ${f9.length} cumplen`],
     e.aceptacion && ['👤', 'Aceptación', e.aceptacion.aceptada ? 'aceptada' : 'no aceptada'],
-    e.pr?.url && ['🔀', 'Pull request', `#${e.pr.id}`],
-    !e.pr?.url && e.entrega && ['📦', 'Entrega', `${e.entrega.modo === 'push' ? 'push' : 'commit local'} ${e.entrega.commit}`],
+    e.repos?.length > 1 && ['📁', 'Repositorios', e.repos.map((r) => r.split(/[\\/]/).pop()).join(', ')],
+    e.pr?.url && ['🔀', 'Pull request', e.pr.repos ? e.pr.repos.map((x) => `${x.repo} #${x.id}`).join(' · ') : `#${e.pr.id}`],
+    !e.pr?.url && e.entrega && ['📦', 'Entrega', e.porRepo ? Object.entries(e.porRepo).filter(([, v]) => v.entrega || v.pr).map(([k, v]) => `${k} ${v.pr ? `PR #${v.pr.id}` : v.entrega.commit}`).join(' · ') : `${e.entrega.modo === 'push' ? 'push' : 'commit local'} ${e.entrega.commit}`],
     ['⏱', 'Duración', duracion(e.creada, fin)],
     d.consumo && ['🪙', 'Créditos', cred(d.consumo.total.creditos)],
   ].filter(Boolean);
@@ -1390,6 +1457,8 @@ document.addEventListener('click', async (ev) => {
   else if (t.dataset.orden) await ordenar(t);
   else if (t.dataset.pr === 'crear') await crearPrDesdeDashboard();
   else if (t.dataset.pr === 'recargar') { vista.pr = null; render(); }
+  else if (t.dataset.pr === 'todos') await entregarTodoDesdeDashboard();
+  else if (t.dataset.pr === 'repo') { Object.assign(vista.borrador, { prRepoRun: vista.detalle?.estado?.runId, prRepo: t.dataset.repo }); vista.pr = null; renderConservando(); }
   else if (t.dataset.pr === 'modo') { Object.assign(vista.borrador, { entRun: vista.detalle?.estado?.runId, entModo: t.dataset.modo }); renderConservando(); }
   else if (t.dataset.acep === 'registrar') await registrarAceptacionDesdeDashboard();
   else if (t.dataset.acep === 'editar') { vista.borrador.acepEditar = vista.detalle?.estado?.runId; vista.borrador.acep = null; render(); }
