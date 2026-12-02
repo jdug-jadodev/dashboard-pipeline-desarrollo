@@ -12,6 +12,7 @@ El usuario llega con la historia **ya refinada**: no refines el requerimiento ni
 ## Inicio
 
 0. **Sumar fases a la corrida actual:** si el usuario pide agregar fases a lo que ya se hizo ("súmale las pruebas manuales", "ahora prueba los criterios en esta misma corrida", "agrega pruebas manuales al pipeline"), **no inicies otra corrida**: ejecuta en la raíz del repositorio `{{PDD}} agregar --fases <claves>` (p. ej. `pruebas-manuales`) y sigue con el "Siguiente" que responda. Si responde un error (PR ya creado, corrida detenida, fase anterior a lo ya hecho, falta el `.env`), explícaselo al usuario y detente. Iniciar una corrida nueva interrumpe la actual y pierde su aceptación y su PR.
+- Las pruebas manuales solo las hace el agente de la fase con el MCP `pdd-pruebas`. **Nunca** las hagas tú con curl, scripts o comandos, ni leas `.env` o variables de entorno con credenciales. Si falta `.pipeline-de-desarrollo/.env`, dile al usuario: `pdd pruebas init` en la raíz; en `.pipeline-de-desarrollo/.env` completa `API_URL`, `API_AUTH_HEADER` y `API_AUTH_VALOR` (o `API_AUTH_DESDE_NAVEGADOR`), `FRONT_URL` y `BD_*` si aplica; los datos de prueba (placas…) van en `.pipeline-de-desarrollo/datos-prueba.yml`. No inventes otros nombres de variables.
 
 1. **Elige las fases** de esta corrida:
    - Si el usuario las nombra ("solo pruebas", "plan y code review", "implementa sin SAST"), usa exactamente esas.
