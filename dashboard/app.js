@@ -59,12 +59,14 @@ function lado() {
   }
   const ses = vista.sesiones.filter((s) => !s.corridas.length).slice(0, 25);
   if (ses.length) {
-    html += '<h4>Sesiones de Copilot</h4>';
+    const abierta = vista.sesionesAbiertas || ses.some((s) => vista.sel === `sesion/${s.id}`);
+    html += `<details id="sesiones"${abierta ? ' open' : ''}><summary><h4>Sesiones de Copilot sin corrida (${ses.length})</h4></summary>`;
     for (const s of ses) {
       const sel = vista.sel === `sesion/${s.id}` ? ' sel' : '';
       const color = s.errores ? '#f59e0b' : s.terminada ? '#22c55e' : '#38bdf8';
-      html += `<a class="d-run${sel}" href="#sesion/${esc(s.id)}"><b><span class="dot" style="background:${color}"></span>${esc(s.prompt || s.id.slice(0, 8))}</b><span>${esc(base(s.proyecto))} · ${s.eventos} eventos · ${esc(cuando(s.actualizada))}</span></a>`;
+      html += `<a class="d-run${sel}" href="#sesion/${esc(s.id)}"><button class="borrar" data-borrar-sesion="${esc(s.id)}" title="Borrar esta sesión del dashboard">🗑</button><b><span class="dot" style="background:${color}"></span>${esc(s.prompt || s.id.slice(0, 8))}</b><span>${esc(base(s.proyecto))} · ${s.eventos} eventos · ${esc(cuando(s.actualizada))}</span></a>`;
     }
+    html += '</details>';
   }
   $('#lado').innerHTML = html || '<div class="sutil" style="padding:8px">Todavía no hay actividad. Usa Copilot con los hooks instalados.</div>';
 }
@@ -96,33 +98,54 @@ function resultadoFase(id, f, c) {
 const tok = (n) => (n >= 1e6 ? `${(n / 1e6).toLocaleString('es-CO', { maximumFractionDigits: 2 })} M` : n >= 1e3 ? `${Math.round(n / 1e3)} mil` : String(n ?? 0));
 const cred = (n) => (n ?? 0).toLocaleString('es-CO', { maximumFractionDigits: 2 });
 
-// Se aprueba en el chat después del último paso antes de implementar (seguridad del plan o plan).
-function antesDeAprobar(e) {
-  if (e.autonomia !== 'supervisado') return null;
-  const viva = (id) => e.fases?.[id] && e.fases[id].estado !== 'omitida' && !e.fases[id].noPedida;
-  if (!viva('F5')) return null;
-  return viva('F4') ? 'F4' : viva('F3') ? 'F3' : null;
+// ---------- estado de cada fase (va dentro de su pestaña, no en cuadros aparte) ----------
+
+const viva = (e, id) => e.fases?.[id] && !e.fases[id].noPedida && !(['F1', 'F2'].includes(id) && e.fases[id].estado === 'omitida');
+const checksEnRojo = (e, id) => (e.contratos?.[id]?.checks ?? []).some((k) => k.passed === false);
+
+function iconoFase(e, id) {
+  const f = e.fases?.[id];
+  if (!f) return '';
+  if (f.estado === 'ok') return checksEnRojo(e, id) ? '⚠' : '✓';
+  return { fallo: '✗', en_curso: '⏳', por_verificar: '⏳', requiere_input: '⚠', omitida: '–' }[f.estado] ?? '';
 }
 
-function pipeline(e, consumo, conv) {
-  let html = '<div class="pipe">';
-  const gate = antesDeAprobar(e);
-  for (const [id, nombre] of visibles(e)) {
-    const f = e.fases[id];
-    const c = e.contratos?.[id];
-    const cs = consumo?.fases?.[id];
-    const cv = conv?.porFase?.[id];
-    const charla = cv ? `<div class="cv${cv.sinResponder ? ' espera' : ''}" title="preguntas al usuario en esta fase">💬 ${cv.preguntas}${cv.sinResponder ? ` · ⏳ ${cv.sinResponder} sin responder` : ''}</div>` : '';
-    html += `<button class="st ${esc(f?.estado)}${vista.fase === id ? ' sel' : ''}" data-fase="${id}" title="${id}"><b>${esc(nombre)}</b><span class="ag">${esc(f?.agenteReal || f?.agente || '—')}</span><div class="r">${resultadoFase(id, f, c)}</div>${cs ? `<div class="cs" title="créditos IA · tokens de entrada">🪙 ${cred(cs.creditos)} · ${tok(cs.entrada)}</div>` : ''}${charla}</button>`;
-    if (id === gate) {
-      const ap = e.aprobaciones?.plan;
-      html += `<div class="ap" title="El plan se aprueba en el chat de Copilot">✋<br>${ap ? `aprobado<br>${esc(hora(ap.fecha).slice(0, 5))}` : e.estado === 'esperando_aprobacion' ? 'esperando<br>en el chat' : 'aprobación<br>en el chat'}</div>`;
-    }
-  }
-  const cierre = e.estado === 'cerrada' ? 'ok' : e.estado === 'lista_para_cierre' ? 'en_curso' : 'pendiente';
-  html += `<button class="st ${cierre}" data-fase="F9"><b>Cierre</b><span class="ag">orquestador</span><div class="r">${cierre === 'ok' ? '✓ resumen' : cierre === 'en_curso' ? 'escribiendo' : 'pendiente'}</div></button></div>`;
-  return html;
+// Lo peor de las fases de una pestaña manda: ✗ > ⏳ > ⚠ > ✓.
+function iconoTab(e, ids) {
+  const iconos = ids.filter((id) => viva(e, id)).map((id) => iconoFase(e, id));
+  return ['✗', '⏳', '⚠'].find((i) => iconos.includes(i)) ?? (iconos.length && iconos.every((i) => i === '✓' || i === '–') && iconos.includes('✓') ? '✓' : '');
 }
+
+const TEXTO_FASE = { ok: 'Terminó bien', fallo: 'Falló', en_curso: 'En curso', pendiente: 'Pendiente', omitida: 'Omitida', requiere_input: 'Necesita información', por_verificar: 'El pipeline está verificando' };
+
+function cabeceraFase(d, id) {
+  const e = d.estado;
+  const f = e.fases?.[id];
+  if (!f) return '';
+  if (f.noPedida) return `<div class="fase-cab pendiente"><b>${esc(NOMBRE_FASE[id])}</b> <span class="sutil">no se pidió en esta corrida</span></div>`;
+  const ic = iconoFase(e, id);
+  const clase = ic === '⚠' ? 'aviso-fase' : f.estado;
+  const texto = ic === '⚠' && f.estado === 'ok' ? 'Terminó con observaciones' : TEXTO_FASE[f.estado] ?? f.estado;
+  const extra = resultadoFase(id, f, e.contratos?.[id]).replace(/^[✓✗⚠]\s*/, '');
+  const cs = d.consumo?.fases?.[id];
+  const datos = [
+    `🤖 ${esc(f.agenteReal || f.agente || 'sin agente')}`,
+    f.intentos > 1 && `↺ ${f.intentos} intentos`,
+    f.inicio && `⏱ ${esc(duracion(f.inicio, f.fin))}`,
+    cs && `🪙 ${cred(cs.creditos)} créditos`,
+  ].filter(Boolean).join(' · ');
+  return `<div class="fase-cab ${esc(clase)}"><div><b>${ic ? `${ic} ` : ''}${esc(NOMBRE_FASE[id])}: ${esc(texto)}</b>${extra && extra !== texto.toLowerCase() ? ` <span>— ${extra}</span>` : ''}</div><div class="sutil">${datos}</div></div>`;
+}
+
+const detalleFase = (d, id) => (d.estado.fases?.[id] && !d.estado.fases[id].noPedida
+  ? `<details class="fase-det"><summary>Detalle técnico de ${esc(NOMBRE_FASE[id])}: contrato, checks, intentos y respuesta del agente</summary>${paneFase(d, id)}</details>`
+  : '');
+
+// Pestaña de una fase: cabecera con su estado, el contenido propio y el detalle técnico plegado.
+const conFases = (d, ids, contenido) => {
+  const vivas = ids.filter((id) => d.estado.fases?.[id]);
+  return `${vivas.map((id) => cabeceraFase(d, id)).join('')}${contenido}${vivas.map((id) => detalleFase(d, id)).join('')}`;
+};
 
 function aviso(d) {
   const e = d.estado;
@@ -137,7 +160,10 @@ function aviso(d) {
   }
   if (e.estado === 'detenida') return `<div class="aviso mal">⛔ <b>Corrida detenida:</b> ${esc(e.motivo)}</div>`;
   if (e.estado === 'esperando_input') return `<div class="aviso espera">❓ <b>El agente necesita información:</b> ${esc(e.motivo)}</div>`;
-  const pr = e.pr?.url ? ` <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">PR #${esc(e.pr.id)}</a> → ${esc(e.pr.destino)}.` : ' Crea el pull request desde <button class="btn sec" data-tab="cr">Code review</button>';
+  const pr = e.pr?.url
+    ? ` <a href="${esc(e.pr.url)}" target="_blank" rel="noopener">PR #${esc(e.pr.id)}</a> → ${esc(e.pr.destino)}.`
+    : e.aceptacion?.aceptada ? ' Funcionalidad aceptada: ya puedes crear el PR. <button class="btn sec" data-tab="acep">Crear el PR</button>'
+      : ' Prueba la funcionalidad y registra la aceptación antes del PR. <button class="btn sec" data-tab="acep">Aceptación y PR</button>';
   if (e.estado === 'cerrada') return `<div class="aviso ok">✅ Corrida cerrada. La respuesta final está en la pestaña Respuesta final.${pr}</div>`;
   if (e.estado === 'lista_para_cierre') return `<div class="aviso ok">✅ Todas las fases pasaron.${pr}</div>`;
   if (d.control?.pausa) return `<div class="aviso espera">⏸ <b>Corrida en pausa.</b> ${retenido === 'pausa' ? 'El agente está detenido en su siguiente paso hasta que reanudes.' : 'El agente se detendrá en su siguiente paso.'}</div>`;
@@ -151,34 +177,42 @@ function agenteRetenido(d) {
 }
 
 // El dashboard es de monitoreo: lo único que se decide aquí es detener la corrida (y el PR, en Code review).
-function panelControl(d) {
+function botonesCorrida(d) {
   const e = d.estado;
   const activa = !['cerrada', 'interrumpida', 'detenida'].includes(e.estado);
-  const pedidas = e.fasesPedidas?.length ? `Fases pedidas: ${e.fasesPedidas.map((id) => NOMBRE_FASE[id] ?? id).join(', ')}` : '';
-  return `<div class="control"><div class="fila"><span class="sutil">${esc(pedidas)}</span><span style="flex:1"></span>
-    ${activa ? '<button class="btn mal" data-orden="detener" title="Bloquea editar, ejecutar y delegar en esta corrida">⏹ Detener</button>' : ''}
-    <button class="btn sec" id="sonido" title="Avisos con sonido">${vista.sonido ? '🔔 Sonido' : '🔕 Sin sonido'}</button></div></div>`;
+  return `<div class="acciones">${activa ? '<button class="btn mal" data-orden="detener" title="Bloquea editar, ejecutar y delegar en esta corrida">⏹ Detener</button>' : ''}
+    <button class="btn sec" id="sonido" title="Avisos con sonido">${vista.sonido ? '🔔 Sonido' : '🔕 Sin sonido'}</button></div>`;
 }
 
 function chipsCorrida(d) {
   const e = d.estado;
-  const ev = d.eventos;
-  const herramientas = ev.filter((x) => x.evento === 'postToolUse' || x.evento === 'postToolUseFailure').length;
-  const archivos = new Set(ev.flatMap((x) => (x.decision !== 'deny' && x.evento === 'postToolUse' ? x.archivos ?? [] : [])));
-  const bloqueos = ev.filter((x) => x.decision === 'deny').length;
   const [txt] = ESTADOS[e.estado] ?? [e.estado];
+  const fin = e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null);
   return [
     e.item?.id && `${e.item.tipo} ${e.item.id}`,
-    e.rama && `rama ${e.rama}`, base(e.proyecto), e.autonomia, `⚑ ${txt}`, `⏱ ${duracion(e.creada, e.cerrada ?? (['cerrada', 'interrumpida', 'detenida'].includes(e.estado) ? e.actualizada : null))}`,
-    `🔧 ${herramientas} herramientas`, `📄 ${archivos.size} archivos`, bloqueos && `⛔ ${bloqueos} bloqueos del pipeline`, `cobertura mínima ${e.coberturaMinima}%`,
-    d.consumo && `🪙 ${cred(d.consumo.total.creditos)} créditos · ${tok(d.consumo.total.entrada + d.consumo.total.salida)} tokens`,
+    e.rama && `🌿 ${e.rama}`,
+    `⚑ ${txt}`,
+    `⏱ ${duracion(e.creada, fin)}`,
+    d.consumo && `🪙 ${cred(d.consumo.total.creditos)} créditos`,
   ].filter(Boolean).map((c) => `<span class="chip">${esc(c)}</span>`).join('');
 }
 
+// Pestañas en el orden de trabajo; las de fases que no se pidieron no aparecen.
 const TABS = [
-  ['plan', 'Plan de implementación'], ['seg', 'Seguridad'], ['qa', 'Pruebas y cobertura'], ['cr', 'Code review'],
-  ['conv', 'Conversación'], ['tl', 'Línea de tiempo'], ['arch', 'Archivos tocados'], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
+  ['plan', 'Plan de implementación', ['F3']], ['impl', 'Implementación', ['F5']], ['conv', 'Conversación'], ['tl', 'Línea de tiempo'],
+  ['arch', 'Archivos tocados'], ['qa', 'Pruebas y cobertura', ['F6']], ['seg', 'Seguridad', ['F4', 'F7']], ['cr', 'Code review', ['F8']],
+  ['acep', 'Aceptación y PR', []], ['consumo', 'Consumo'], ['fin', 'Respuesta final'],
 ];
+const tabsDe = (e) => TABS.filter(([k, , ids]) => !ids || k === 'acep' || ids.some((id) => viva(e, id)));
+
+// Al abrir una corrida: la pestaña de lo que está pasando ahora.
+function tabPorDefecto(e) {
+  if (['lista_para_cierre', 'cerrada'].includes(e.estado) && !e.pr?.url) return 'acep';
+  const activa = e.faseActiva ?? Object.keys(e.fases ?? {}).find((id) => ['en_curso', 'por_verificar'].includes(e.fases[id].estado));
+  const t = TABS.find(([, , ids]) => ids?.includes(activa));
+  if (t) return t[0];
+  return e.estado === 'cerrada' ? 'fin' : tabsDe(e)[0]?.[0] ?? 'tl';
+}
 
 // ---------- conversación ----------
 
@@ -298,15 +332,61 @@ function panePlan(e) {
     html += `<h5>Decisiones de arquitectura (F2)</h5><ul>${f2.decisiones.map((x) => `<li>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</li>`).join('')}</ul>`;
     if (f2.patrones?.length) html += `<div class="sutil">Patrones: ${esc(f2.patrones.join(', '))}</div>`;
   }
-  const f5 = e.contratos?.F5?.data;
-  if (f5?.archivos?.length && f3?.cambios?.length) {
-    const plan = new Set(f3.cambios.map((c) => base(c.archivo)));
-    const hechos = f5.archivos.map((a) => (typeof a === 'string' ? a : a.archivo));
-    const fuera = hechos.filter((a) => !plan.has(base(a)));
-    html += `<h5>Plan vs implementado (F5)</h5><div>${hechos.length - fuera.length} de ${f3.cambios.length} archivos del plan tocados.${fuera.length ? ` Fuera del plan: ${fuera.map((a) => `<code>${esc(a)}</code>`).join(' ')}` : ''}</div>`;
-    if (f5.desviaciones?.length) html += `<ul>${f5.desviaciones.map((x) => `<li>${esc(typeof x === 'string' ? x : JSON.stringify(x))}</li>`).join('')}</ul>`;
-  }
   return html;
+}
+
+const texto = (x) => (typeof x === 'string' ? x : x?.descripcion ?? x?.texto ?? x?.motivo ?? JSON.stringify(x));
+
+function paneImpl(e) {
+  const f5 = e.contratos?.F5?.data;
+  const f3 = e.contratos?.F3?.data;
+  if (!f5) return nada(e.fases.F5?.estado === 'en_curso' ? 'El agente está implementando…' : 'La implementación (F5) todavía no tiene resultado.');
+  let html = '';
+  if (f5.compila != null || f5.verificadoPor) {
+    html += f5.compila === false
+      ? `<div class="aviso mal">✗ <b>No compila</b> (lo verificó el pipeline con <code>${esc(f5.comando ?? '')}</code>).</div>`
+      : `<div class="aviso ok">✓ <b>Compila</b>${f5.verificadoPor ? ` — lo verificó el pipeline${f5.comando ? ` con <code>${esc(f5.comando)}</code>` : ''}, no solo el agente` : ''}.</div>`;
+  }
+  const archivos = (f5.archivos ?? []).map((a) => (typeof a === 'string' ? { archivo: a } : a));
+  const enPlan = new Set((f3?.cambios ?? []).map((c) => base(c.archivo)));
+  if (archivos.length) {
+    html += `<h5>Archivos que cambió (${archivos.length})</h5><table class="dt"><tr><th>Archivo</th>${archivos.some((a) => a.accion) ? '<th>Acción</th>' : ''}${f3?.cambios?.length ? '<th>¿Estaba en el plan?</th>' : ''}${archivos.some((a) => a.porque || a.cambio) ? '<th>Qué y por qué</th>' : ''}</tr>`;
+    for (const a of archivos) {
+      html += `<tr><td><code>${esc(a.archivo)}</code></td>${archivos.some((x) => x.accion) ? `<td>${a.accion ? tg(a.accion, accion(a.accion)) : ''}</td>` : ''}${f3?.cambios?.length ? `<td>${enPlan.has(base(a.archivo)) ? '✓ sí' : '⚠ fuera del plan'}</td>` : ''}${archivos.some((x) => x.porque || x.cambio) ? `<td>${esc(a.porque ?? a.cambio ?? '')}</td>` : ''}</tr>`;
+    }
+    html += '</table>';
+  }
+  if (f3?.cambios?.length && archivos.length) {
+    const hechos = new Set(archivos.map((a) => base(a.archivo)));
+    const faltan = f3.cambios.filter((c) => !hechos.has(base(c.archivo)));
+    html += `<div style="margin-top:6px">${f3.cambios.length - faltan.length} de ${f3.cambios.length} archivos del plan tocados.${faltan.length ? ` Sin tocar: ${faltan.map((c) => `<code>${esc(c.archivo)}</code>`).join(' ')}` : ''}</div>`;
+  }
+  if (f5.desviaciones?.length) html += `<h5>Desviaciones del plan y por qué</h5><ul>${f5.desviaciones.map((x) => `<li>${esc(texto(x))}</li>`).join('')}</ul>`;
+  return html;
+}
+
+const ESTADO_CA = {
+  verificado: ['✓', 't-ok', 'verificado con pruebas que pasan'],
+  falla: ['✗', 't-hi', 'alguna de sus pruebas falla'],
+  'sin-evidencia': ['⚠', 't-me', 'la prueba indicada no aparece en el reporte JUnit'],
+  'sin-prueba': ['⚠', 't-me', 'sin prueba automatizada'],
+  manual: ['👤', 't-lo', 'se valida manualmente'],
+};
+const ESTADO_PRUEBA = { ok: '✓', fallo: '✗', omitida: '–', 'no-encontrada': '?' };
+
+// Matriz criterio → pruebas → resultado real (JUnit). Antes de verificar solo hay lo que dijo el agente.
+function matrizCriterios(e) {
+  const lista = e.contratos?.F6?.data?.criteriosAceptacion;
+  if (!lista?.length) return e.item?.criterios ? `<h5>Criterios de aceptación</h5>${nada('El agente de Pruebas no entregó qué prueba verifica cada criterio (data.criteriosAceptacion).')}` : '';
+  const cruzado = lista.some((c) => c.estado);
+  let html = `<h5>Criterios de aceptación: qué prueba verifica cada uno</h5>${cruzado ? '' : '<div class="sutil">Pendiente: el pipeline aún no cruza esto con el resultado real de las pruebas.</div>'}`;
+  html += '<table class="dt"><tr><th>Criterio</th><th>Resultado</th><th>Pruebas</th><th>Cómo se verifica</th></tr>';
+  for (const c of lista) {
+    const [ic, cl, txt] = ESTADO_CA[c.estado] ?? ['', 't-lo', 'según el agente'];
+    const pruebas = (c.pruebas ?? []).map((p) => (typeof p === 'string' ? `<code>${esc(p)}</code>` : `${ESTADO_PRUEBA[p.estado] ?? ''} <code>${esc(p.ref)}</code>`)).join('<br>');
+    html += `<tr><td><b>${esc(c.id)}</b>${c.titulo ? `<br><span class="sutil">${esc(c.titulo)}</span>` : ''}</td><td>${tg(`${ic} ${txt}`, cl)}</td><td>${pruebas || '—'}</td><td>${esc(c.como ?? '')}</td></tr>`;
+  }
+  return `${html}</table>`;
 }
 
 function tablaHallazgos(lista, cols) {
@@ -335,18 +415,18 @@ function barra(valor, minimo, color) {
 function paneQa(e) {
   const est = e.contratos?.F3?.data?.coberturaEstimada;
   const f6 = e.contratos?.F6?.data;
-  let html = '<div class="kpis">';
-  html += `<div class="kpi"><b>${est ?? '—'}${est != null ? '%' : ''}</b><span>cobertura estimada (F3)</span></div>`;
-  html += `<div class="kpi"><b>${f6?.cobertura ?? '—'}${f6?.cobertura != null ? '%' : ''}</b><span>cobertura real (F6)</span></div>`;
-  html += `<div class="kpi"><b>${e.coberturaMinima}%</b><span>mínima configurada</span></div>`;
-  if (f6?.pruebas) html += `<div class="kpi"><b>${f6.pruebas.total - f6.pruebas.fallidas}/${f6.pruebas.total}</b><span>pruebas verdes</span></div>`;
-  html += '</div>';
-  if (f6?.cobertura != null) html += `<div style="margin-bottom:10px">Real ${barra(f6.cobertura, e.coberturaMinima, f6.cobertura >= e.coberturaMinima ? '#22c55e' : '#ef4444')}</div>`;
-  if (est != null) html += `<div style="margin-bottom:10px">Estimada ${barra(est, e.coberturaMinima, '#64748b')}</div>`;
+  let html = '';
+  if (f6?.pruebas) {
+    const p = f6.pruebas;
+    html += `<div style="margin-bottom:10px"><b>${p.total - p.fallidas} de ${p.total} pruebas pasan</b>${p.fallidas ? ` · <span style="color:#f87171">${p.fallidas} fallan</span>` : ''}${f6.verificadoPor ? ' <span class="sutil">(ejecutadas por el pipeline)</span>' : ''}</div>`;
+  }
+  if (f6?.cobertura != null) html += `<div style="margin-bottom:6px">Cobertura real ${barra(f6.cobertura, e.coberturaMinima, f6.cobertura >= e.coberturaMinima ? '#22c55e' : '#ef4444')} <span class="sutil">mínima ${e.coberturaMinima}%</span></div>`;
+  if (est != null) html += `<div style="margin-bottom:10px">Estimada en el plan ${barra(est, e.coberturaMinima, '#64748b')}</div>`;
+  html += matrizCriterios(e);
   if (f6?.coberturaPorClase?.length) {
-    html += '<h5>Por clase</h5><table class="dt"><tr><th>Clase</th><th>Cobertura</th><th>Pruebas</th></tr>';
+    html += `<details><summary>Cobertura por clase (${f6.coberturaPorClase.length})</summary><table class="dt"><tr><th>Clase</th><th>Cobertura</th><th>Pruebas</th></tr>`;
     for (const c of f6.coberturaPorClase) html += `<tr><td><code>${esc(c.clase)}</code></td><td>${barra(Number(c.cobertura) || 0, e.coberturaMinima, Number(c.cobertura) >= e.coberturaMinima ? '#22c55e' : '#f59e0b')}</td><td>${esc(c.pruebas)}</td></tr>`;
-    html += '</table>';
+    html += '</table></details>';
   }
   if (f6?.comando) html += `<div class="sutil" style="margin-top:8px">Comando: <code>${esc(f6.comando)}</code></div>`;
   if (!f6) html += nada('Las pruebas (F6) todavía no se ejecutan.');
@@ -395,14 +475,82 @@ function paneCr(e) {
     if (fp.length) html += `<details><summary>⚪ Falsos positivos (${fp.length})</summary>${porArchivo(fp)}</details>`;
     if (f8.data?.criterios?.length) html += `<div class="sutil" style="margin-top:8px">Criterios usados: ${esc(f8.data.criterios.join(' · '))}</div>`;
   }
-  return html + formularioPr(e);
+  return html;
+}
+
+// ---------- aceptación funcional (manual) y PR ----------
+
+const RESP_ACEP = [['ok', '✔ Funciona'], ['no', '✗ No funciona'], ['despues', '⏭ Después']];
+const TEXTO_ACEP = { ok: '✔ funciona', no: '✗ no funciona: para revisión y solución', despues: '⏭ se revisa después' };
+
+function borradorAcep(e) {
+  const b = vista.borrador;
+  if (b.acep?.run !== e.runId) {
+    const previa = e.aceptacion?.criterios ?? {};
+    b.acep = { run: e.runId, nota: e.aceptacion?.nota ?? '', criterios: Object.fromEntries(Object.entries(previa).map(([id, c]) => [id, { estado: c.estado, nota: c.nota }])) };
+  }
+  return b.acep;
+}
+
+function paneAcep(d) {
+  const e = d.estado;
+  const lista = d.aceptar ?? [];
+  const habilitada = ['lista_para_cierre', 'cerrada'].includes(e.estado);
+  let html = '<div class="sutil" style="margin-bottom:8px">Antes del PR pruebas tú la funcionalidad. Por cada criterio dices si funciona, si no funciona (queda para revisión y solución) o si lo dejas para después. Queda como evidencia en la corrida y en la descripción del PR.</div>';
+  if (!habilitada && !e.pr?.url) {
+    html += `<div class="aviso info">🔒 Se habilita cuando pasan todas las fases pedidas.</div>`;
+    if (lista.length && lista[0].id !== 'GLOBAL') html += `<h5>Criterios que vas a probar (${lista.length})</h5><ul>${lista.map((c) => `<li><b>${esc(c.id)}</b> ${esc(c.titulo)}</li>`).join('')}</ul>`;
+    return html;
+  }
+  const a = e.aceptacion;
+  const editando = vista.borrador.acepEditar === e.runId;
+  if (a && (!editando || e.pr?.url)) {
+    html += a.aceptada
+      ? `<div class="aviso ok">✅ <b>Funcionalidad aceptada</b> por ${esc(a.por)} · ${esc(cuando(a.fecha))}${a.pendientes ? ` · ${a.pendientes} criterio(s) para después` : ''}</div>`
+      : `<div class="aviso mal">⛔ <b>No aceptada:</b> hay criterios que no funcionan. El PR queda bloqueado hasta corregirlos (o marcarlos para después).</div>`;
+    html += `<table class="dt"><tr><th>Criterio</th><th>Tu resultado</th><th>Pruebas automáticas</th><th>Nota</th></tr>${Object.entries(a.criterios).map(([id, c]) => `<tr><td><b>${esc(id === 'GLOBAL' ? 'Funcionalidad' : id)}</b>${c.titulo ? `<br><span class="sutil">${esc(c.titulo)}</span>` : ''}</td><td>${esc(TEXTO_ACEP[c.estado])}</td><td>${esc(ESTADO_CA[c.pruebas]?.[2] ?? '—')}</td><td>${esc(c.nota)}</td></tr>`).join('')}</table>`;
+    if (a.nota) html += `<div class="texto" style="margin-top:6px">${esc(a.nota)}</div>`;
+    if (!e.pr?.url) html += '<div style="margin-top:8px"><button class="btn sec" data-acep="editar">✎ Cambiar la aceptación</button></div>';
+    return html + (a.aceptada ? formularioPr(e) : '');
+  }
+  const b = borradorAcep(e);
+  html += '<div class="acep">';
+  for (const c of lista) {
+    const r = b.criterios[c.id] ?? {};
+    const prueba = ESTADO_CA[c.pruebas];
+    html += `<div class="acep-c ${esc(r.estado ?? '')}"><div class="acep-t"><b>${esc(c.id === 'GLOBAL' ? 'Funcionalidad' : c.id)}</b> ${esc(c.titulo)}${prueba ? ` ${tg(`${prueba[0]} pruebas: ${prueba[2]}`, prueba[1])}` : ''}${c.texto ? `<details><summary>ver criterio completo</summary><div class="texto">${esc(c.texto)}</div></details>` : ''}</div>
+      <div class="acep-r">${RESP_ACEP.map(([v, t]) => `<label class="${r.estado === v ? 'on' : ''}"><input type="radio" name="acep-${esc(c.id)}" data-acep-estado="${esc(c.id)}" value="${v}"${r.estado === v ? ' checked' : ''}> ${t}</label>`).join('')}</div>
+      ${r.estado && r.estado !== 'ok' ? `<textarea data-acep-nota="${esc(c.id)}" rows="2" placeholder="${r.estado === 'no' ? '¿Qué falla? ¿Cómo lo probaste?' : '¿Por qué se deja para después?'}">${esc(r.nota ?? '')}</textarea>` : ''}</div>`;
+  }
+  html += `</div><label class="sutil" style="display:block;margin-top:8px">Observaciones generales (opcional)<textarea data-acep-nota="__general" rows="2" style="width:100%">${esc(b.nota ?? '')}</textarea></label>`;
+  html += `<div style="margin-top:10px"><button class="btn ok" data-acep="registrar">Registrar aceptación</button>${editando ? ' <button class="btn sec" data-acep="cancelar">Cancelar</button>' : ''}</div>`;
+  return html;
+}
+
+async function registrarAceptacionDesdeDashboard() {
+  const e = vista.detalle?.estado;
+  const b = borradorAcep(e);
+  const faltan = (vista.detalle.aceptar ?? []).filter((c) => !b.criterios[c.id]?.estado);
+  if (faltan.length) { alert(`Falta indicar el resultado de: ${faltan.map((c) => (c.id === 'GLOBAL' ? 'la funcionalidad' : c.id)).join(', ')}`); return; }
+  try {
+    await api(`/api/corridas/${encodeURIComponent(e.runId)}/aceptacion`, {
+      method: 'POST',
+      headers: { 'x-pdd': '1', 'content-type': 'application/json' },
+      body: JSON.stringify({ criterios: b.criterios, nota: b.nota }),
+    });
+    vista.borrador.acepEditar = null;
+    vista.pr = null;
+  } catch (err) {
+    alert(`No se pudo registrar: ${err.message}`);
+  }
+  refrescar();
 }
 
 // ---------- pull request ----------
 
 function cargarPr(e) {
   const runId = e.runId;
-  const clave = `${runId}:${e.estado}:${e.fases.F8?.estado}`;
+  const clave = `${runId}:${e.estado}:${e.fases.F8?.estado}:${e.aceptacion?.fecha ?? ''}`;
   if (vista.pr?.clave === clave) return;
   vista.pr = { runId, clave, cargando: true };
   api(`/api/corridas/${encodeURIComponent(runId)}/pr`)
@@ -429,7 +577,7 @@ function formularioPr(e) {
   let html = '<h5>Pull request</h5>';
   if (!p?.datos) return html + (p?.error ? `<div class="aviso mal">${esc(p.error)}</div>` : nada('Cargando ramas de Azure DevOps…'));
   const d = p.datos;
-  if (d.bloqueo) return `${html}<div class="aviso espera">🔒 El PR se habilita cuando la corrida pasa todas las fases: ${esc(d.bloqueo)}.</div>`;
+  if (d.bloqueo) return `${html}<div class="aviso espera">🔒 Todavía no se puede crear el PR: ${esc(d.bloqueo)}.</div>`;
   if (d.error) return `${html}<div class="aviso mal">${esc(d.error)}</div><div class="sutil">Corrígelo y vuelve a abrir esta pestaña (<button class="btn sec" data-pr="recargar">↻ reintentar</button>).</div>`;
   const b = vista.borrador;
   const omitida = e.fases.F8?.omitida || e.fases.F8?.estado === 'omitida';
@@ -565,8 +713,8 @@ function paneFase(d, id) {
   if (id === 'F9') return paneFin(d);
   const f = e.fases[id];
   const c = e.contratos?.[id];
-  let html = `<h5>${id} · ${esc(FASES.find((x) => x[0] === id)?.[1])} — ${esc(f.agenteReal || f.agente || 'sin agente')}</h5>`;
-  html += `<div>Estado: <b>${esc(f.estado)}</b>${f.motivo ? ` · ${esc(f.motivo)}` : ''} · intentos ${f.intentos}${f.inicio ? ` · ${esc(duracion(f.inicio, f.fin))}` : ''}</div>`;
+  let html = '';
+  if (f.motivo) html += `<div>Motivo del estado: ${esc(f.motivo)}</div>`;
   if (c) {
     html += `<h5>Contrato</h5><div>${tg(c.status, c.status === 'completed' ? 't-ok' : 't-me')} ${esc(c.summary)}${c.generadoPor ? ' <span class="sutil">(armado por el pipeline: el agente no entregó el bloque)</span>' : ''}</div>`;
     if (c.checks?.length) html += `<table class="dt" style="margin-top:6px"><tr><th>Check</th><th></th><th>Evidencia</th></tr>${c.checks.map((k) => `<tr><td>${esc(k.id)}</td><td>${k.passed ? '✓' : '✗'}</td><td>${esc(k.evidence)}</td></tr>`).join('')}</table>`;
@@ -586,17 +734,26 @@ function paneFase(d, id) {
 function renderCorrida() {
   const d = vista.detalle;
   const e = d.estado;
-  const panes = { plan: () => panePlan(e), seg: () => paneSeg(e), qa: () => paneQa(e), cr: () => paneCr(e), conv: () => paneConv(d), tl: () => paneTl(d.eventos), arch: () => paneArch(d.eventos), consumo: () => paneConsumo(d), fin: () => paneFin(d) };
+  const panes = {
+    plan: () => conFases(d, ['F3'], panePlan(e)), impl: () => conFases(d, ['F5'], paneImpl(e)), conv: () => paneConv(d), tl: () => paneTl(d.eventos),
+    arch: () => paneArch(d.eventos), qa: () => conFases(d, ['F6'], paneQa(e)), seg: () => conFases(d, ['F4', 'F7'], paneSeg(e)),
+    cr: () => conFases(d, ['F8'], paneCr(e)), acep: () => paneAcep(d), consumo: () => paneConsumo(d), fin: () => paneFin(d),
+  };
+  const tabs = tabsDe(e);
+  if (!vista.tab || !tabs.some(([k]) => k === vista.tab)) vista.tab = tabPorDefecto(e);
   const sin = Object.values(d.conversacion?.porFase ?? {}).reduce((s, f) => s + f.sinResponder, 0);
-  const etiqueta = (k, t) => (k === 'conv' && d.conversacion?.items?.length ? `${t} (${d.conversacion.items.length})${sin ? ' ⏳' : ''}` : t);
-  const contenido = vista.fase ? paneFase(d, vista.fase) : panes[vista.tab]();
+  const etiqueta = (k, t, ids) => {
+    if (k === 'conv' && d.conversacion?.items?.length) return `${t} (${d.conversacion.items.length})${sin ? ' ⏳' : ''}`;
+    if (k === 'acep') return `${t}${e.pr?.url ? ' ✓' : e.aceptacion ? (e.aceptacion.aceptada ? ' ✓' : ' ✗') : ['lista_para_cierre', 'cerrada'].includes(e.estado) ? ' ●' : ''}`;
+    const ic = ids?.length ? iconoTab(e, ids) : '';
+    return ic ? `${ic} ${t}` : t;
+  };
   $('#principal').innerHTML = `
-    <div class="d-head"><div><h3>${esc(e.requerimiento || `Corrida ${e.runId}`)}</h3><div class="chips">${chipsCorrida(d)}</div></div><span class="sutil mono">${esc(e.runId)}</span></div>
+    <div class="d-head"><div><h3>${esc(e.requerimiento || `Corrida ${e.runId}`)}</h3><div class="chips">${chipsCorrida(d)}</div></div>${botonesCorrida(d)}</div>
     ${aviso(d)}
-    ${panelControl(d)}
-    ${pipeline(e, d.consumo, d.conversacion)}
-    <div class="tabs">${TABS.map(([k, t]) => `<button class="tab${!vista.fase && vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(etiqueta(k, t))}</button>`).join('')}${vista.fase ? `<button class="tab on">${esc(vista.fase === 'F9' ? 'Cierre' : NOMBRE_FASE[vista.fase] ?? vista.fase)}</button>` : ''}</div>
-    <div class="pane">${contenido}</div>`;
+    <div class="tabs">${tabs.map(([k, t, ids]) => `<button class="tab${vista.tab === k ? ' on' : ''}" data-tab="${k}">${esc(etiqueta(k, t, ids))}</button>`).join('')}</div>
+    <div class="pane">${(panes[vista.tab] ?? panes.tl)()}</div>
+    <div class="sutil mono pie">${esc(e.runId)} · ${esc(base(e.proyecto))}</div>`;
 }
 
 function renderSesion() {
@@ -634,8 +791,7 @@ async function navegar() {
   const h = decodeURIComponent(location.hash.slice(1));
   if (h !== vista.sel) {
     vista.sel = h || null;
-    vista.fase = null;
-    vista.tab = h.startsWith('sesion/') ? 'tl' : 'plan';
+    vista.tab = h.startsWith('sesion/') ? 'tl' : null;
   }
   if (!vista.sel) {
     await cargarLista();
@@ -687,8 +843,8 @@ function pitar(tipo = 'atencion') {
 
 const audioBloqueado = () => vista.sonido && (!audio || audio.state !== 'running');
 
-// Lo que necesita al usuario (atención, fallo) suena en bucle hasta 30 s o hasta que haga clic o pulse una tecla.
-const DURACION_ALARMA = 30000;
+// Lo que necesita al usuario (atención, fallo) suena en bucle hasta 10 s o hasta que haga clic o pulse una tecla.
+const DURACION_ALARMA = 10000;
 const PAUSA_ALARMA = 2000;
 let alarma = null;
 
@@ -877,13 +1033,16 @@ function vivo() {
 
 document.addEventListener('click', async (ev) => {
   if (audioBloqueado()) activarSonido();
-  const t = ev.target.closest('[data-tab],[data-fase],[data-orden],[data-pr],#sonido,.tl li');
+  const t = ev.target.closest('[data-tab],[data-orden],[data-pr],[data-acep],[data-borrar-sesion],#sonido,.tl li');
   if (!t) return;
-  if (t.dataset.tab) { vista.tab = t.dataset.tab; vista.fase = null; render(); }
-  else if (t.dataset.fase) { vista.fase = vista.fase === t.dataset.fase ? null : t.dataset.fase; render(); }
+  if (t.dataset.tab) { vista.tab = t.dataset.tab; render(); }
   else if (t.dataset.orden) await ordenar(t);
   else if (t.dataset.pr === 'crear') await crearPrDesdeDashboard();
   else if (t.dataset.pr === 'recargar') { vista.pr = null; render(); }
+  else if (t.dataset.acep === 'registrar') await registrarAceptacionDesdeDashboard();
+  else if (t.dataset.acep === 'editar') { vista.borrador.acepEditar = vista.detalle?.estado?.runId; vista.borrador.acep = null; render(); }
+  else if (t.dataset.acep === 'cancelar') { vista.borrador.acepEditar = null; render(); }
+  else if (t.dataset.borrarSesion) { ev.preventDefault(); await borrarSesion(t.dataset.borrarSesion); }
   else if (t.id === 'sonido') {
     vista.sonido = !vista.sonido;
     localStorage.setItem('pdd-sonido', vista.sonido ? '1' : '0');
@@ -900,6 +1059,12 @@ document.addEventListener('input', (ev) => {
     vista.borrador[ev.target.dataset.borrador] = ev.target.value;
     return;
   }
+  const notaAcep = ev.target.dataset.acepNota;
+  if (notaAcep && vista.borrador.acep) {
+    if (notaAcep === '__general') vista.borrador.acep.nota = ev.target.value;
+    else (vista.borrador.acep.criterios[notaAcep] ??= {}).nota = ev.target.value;
+    return;
+  }
   if (ev.target.id !== 'filtro') return;
   vista.filtro = ev.target.value;
   const pos = ev.target.selectionStart;
@@ -910,6 +1075,12 @@ document.addEventListener('input', (ev) => {
 });
 
 document.addEventListener('change', (ev) => {
+  const idAcep = ev.target.dataset?.acepEstado;
+  if (idAcep && vista.borrador.acep) {
+    (vista.borrador.acep.criterios[idAcep] ??= {}).estado = ev.target.value;
+    renderConservando();
+    return;
+  }
   const ruta = ev.target.dataset?.prArchivo;
   if (ruta === undefined) return;
   const sel = new Set(vista.borrador.prArchivos ?? []);
@@ -917,6 +1088,19 @@ document.addEventListener('change', (ev) => {
   vista.borrador.prArchivos = [...sel];
   renderConservando();
 });
+
+async function borrarSesion(id) {
+  if (!confirm('¿Borrar esta sesión del dashboard? Se elimina su registro de eventos; no afecta a Copilot.')) return;
+  try {
+    await api(`/api/sesiones/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-pdd': '1' } });
+    if (vista.sel === `sesion/${id}`) { location.hash = ''; return; }
+  } catch (err) {
+    alert(`No se pudo borrar: ${err.message}`);
+  }
+  refrescar();
+}
+
+document.addEventListener('toggle', (ev) => { if (ev.target.id === 'sesiones') vista.sesionesAbiertas = ev.target.open; }, true);
 
 window.addEventListener('hashchange', navegar);
 navegar();

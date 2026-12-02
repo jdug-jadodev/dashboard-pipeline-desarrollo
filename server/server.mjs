@@ -11,6 +11,7 @@ import { agregarInstruccion, instruccionesConEstado, leerControl, pausar, permit
 import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearVigia } from '../lib/esperas.mjs';
 import { crearAlarma, guardarPreferencias, preferencias } from '../lib/alarma.mjs';
+import { criteriosParaAceptar, registrarAceptacion } from '../lib/aceptacion.mjs';
 
 const creandoPr = new Set();
 const alarma = crearAlarma();
@@ -146,7 +147,7 @@ function detalleCorrida(runId) {
   try { consumo = consumoDe(e); } catch { /* registro de Copilot ilegible */ }
   const ctl = leerControl(e);
   const control = { pausa: ctl.pausa, escritura: ctl.escritura, instrucciones: instruccionesConEstado(e) };
-  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, conversacion: conv, siguiente: siguiente(e) };
+  return { estado: e, respuestas, resumen: leerTexto(path.join(dir, 'resumen.md')), eventos, consumo, control, conversacion: conv, siguiente: siguiente(e), aceptar: criteriosParaAceptar(e) };
 }
 
 function sesiones() {
@@ -235,6 +236,30 @@ async function manejar(req, res) {
 
   let m = ruta.match(/^\/api\/sesiones\/([\w.-]+)\/eventos$/);
   if (req.method === 'GET' && m) return responder(res, 200, leerSesion(m[1]));
+  m = ruta.match(/^\/api\/sesiones\/([\w.-]+)$/);
+  if (req.method === 'DELETE' && m) {
+    if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
+    const archivo = path.join(dirEventos(), `${m[1]}.jsonl`);
+    if (!fs.existsSync(archivo)) return responder(res, 404, { error: 'sesión no encontrada' });
+    if (leerJson(archivoCorridas(), []).some((c) => c.sessionId === m[1]) || leerSesion(m[1]).some((x) => x.corrida)) {
+      return responder(res, 409, { error: 'la sesión pertenece a una corrida del pipeline: es su evidencia y no se borra' });
+    }
+    fs.rmSync(archivo, { force: true });
+    emitir('evento', { evento: 'sesionBorrada', sesion: m[1], t: new Date().toISOString() });
+    return responder(res, 200, { ok: true });
+  }
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/aceptacion$/);
+  if (req.method === 'POST' && m) {
+    if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
+    const e = buscarCorrida(m[1]);
+    if (!e) return responder(res, 404, { error: 'corrida no encontrada' });
+    const r = registrarAceptacion(e, json((await cuerpo(req, 64 * 1024)).toString('utf8')) ?? {});
+    if (r.error) return responder(res, 409, r);
+    const ev = { evento: 'aceptacion', t: r.aceptacion.fecha, corrida: e.runId, sesion: e.sessionId, raiz: e.sessionId, proyecto: e.proyecto, fase: 'F9', aceptada: r.aceptacion.aceptada, pendientes: r.aceptacion.pendientes, por: r.aceptacion.por };
+    if (e.sessionId) registrar(ev);
+    emitir('evento', ev);
+    return responder(res, 200, r.aceptacion);
+  }
   m = ruta.match(/^\/api\/corridas\/([\w.-]+)$/);
   if (req.method === 'GET' && m) {
     const d = detalleCorrida(m[1]);

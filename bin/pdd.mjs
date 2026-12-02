@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES } from '../lib/fases.mjs';
-import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, registrarVerificacion, siguiente } from '../lib/estado.mjs';
+import { activa, aprobar, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { comandoDe, verificarFase } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
@@ -242,6 +242,18 @@ function detectarCmd(o) {
   [...cfg.errores, ...cfg.avisos].forEach((m) => console.log(`- ${m}`));
 }
 
+// La traza .md de la fase debe decir lo que verificó el pipeline (si no, el siguiente agente lee "sin ejecutar").
+async function reescribirTraza(e, faseId) {
+  try {
+    const dir = dirCorrida(e.proyecto, e.runId);
+    const archivoResp = path.join(dir, `${faseId}.respuesta.md`);
+    const respuesta = fs.existsSync(archivoResp) ? fs.readFileSync(archivoResp, 'utf8') : '';
+    const { textoTraza } = await import(pathToFileURL(path.join(RAIZ, 'hooks', 'observer-hook.mjs')).href);
+    fs.writeFileSync(path.join(dir, nombreTraza(faseId)), textoTraza(e, faseId, e.contratos[faseId], respuesta));
+    e.fases[faseId].traza = rutaTraza(e, faseId);
+  } catch { /* la traza es informativa: si falla, la verificación ya quedó en el estado */ }
+}
+
 async function verificarCmd(o) {
   const e = cargar(o);
   if (!e) return;
@@ -281,6 +293,7 @@ async function verificarCmd(o) {
   }
   const { ev, verificacion } = r;
   const texto = registrarVerificacion(e, faseId, ev, verificacion);
+  await reescribirTraza(e, faseId);
   guardar(e);
   escribirJson(path.join(dirCorrida(e.proyecto, e.runId), `${faseId}.json`), e.contratos[faseId]);
   registrarCorrida({ runId: e.runId, proyecto: e.proyecto, estado: e.estado, actualizada: e.actualizada });

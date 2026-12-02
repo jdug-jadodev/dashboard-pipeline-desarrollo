@@ -5,7 +5,7 @@ import { archivoEstado, dirCorrida, dirDatos, escribirJson, leerJson, raizProyec
 import { fase as defFase } from '../lib/fases.mjs';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
 import { instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
-import { prepararCarpetas } from '../lib/verificar.mjs';
+import { evidenciaCriterios, prepararCarpetas } from '../lib/verificar.mjs';
 import { diff } from '../lib/git.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
@@ -107,11 +107,36 @@ export function textoTraza(estado, faseId, contrato, respuesta) {
     `| Resultado | ${ultimo.resultado ?? f.estado}${ultimo.motivo ? ` · ${String(ultimo.motivo).replace(/\|/g, '/')}` : ''} |`,
     '',
     contrato?.summary ? `## Resumen\n${contrato.summary}\n` : null,
+    seccionVerificacion(f, contrato) || null,
     lista('Pendientes', contrato?.pending),
     `## Respuesta completa del agente\n\n${String(respuesta ?? '').trim() || '(sin respuesta)'}\n`,
     f.historial.length > 1 ? `## Historial\n${f.historial.map((h) => `- intento ${h.intento} · ronda ${h.ronda ?? 1}: ${h.resultado}${h.motivo ? ` (${h.motivo})` : ''} · ${h.fin ?? ''}`).join('\n')}\n` : null,
     conversacionDeFase(estado, faseId) || null,
   ].filter((x) => x !== null).join('\n');
+}
+
+const celda = (x) => String(x ?? '').replace(/\|/g, '/').replace(/\r?\n/g, ' ');
+
+// Lo que ejecutó el pipeline (no el agente) y la matriz criterio → prueba → resultado.
+function seccionVerificacion(f, contrato) {
+  const v = f.verificacion;
+  const d = contrato?.data ?? {};
+  const partes = [];
+  if (v) {
+    partes.push('## Verificación del pipeline (manda sobre lo que diga el agente)', '');
+    partes.push(`- Comando: \`${v.comando}\` → código ${v.codigo}${v.fecha ? ` · ${v.fecha}` : ''}`);
+    if (d.pruebas) partes.push(`- Pruebas: ${d.pruebas.total} ejecutadas, ${d.pruebas.fallidas} fallidas${d.pruebas.omitidas ? `, ${d.pruebas.omitidas} omitidas` : ''}`);
+    if (d.cobertura != null) partes.push(`- Cobertura: ${d.cobertura}%${d.alcanceCobertura ? ` (${d.alcanceCobertura})` : ''}`);
+    if (d.compila !== undefined) partes.push(`- Compila: ${d.compila ? 'sí' : 'no'}`);
+    partes.push('');
+  }
+  const ca = Array.isArray(d.criteriosAceptacion) && d.criteriosAceptacion.some((c) => c?.estado) ? d.criteriosAceptacion : [];
+  if (ca.length) {
+    partes.push('## Criterios de aceptación con evidencia', '', '| Criterio | Estado | Pruebas | Cómo |', '|---|---|---|---|');
+    for (const c of ca) partes.push(`| ${celda(`${c.id} ${c.titulo ?? ''}`)} | ${celda(c.estado)} | ${celda((c.pruebas ?? []).map((p) => `${p.ref} (${p.estado})`).join(', ') || '—')} | ${celda(c.como)} |`);
+    partes.push('');
+  }
+  return partes.join('\n');
 }
 
 // Preguntas al usuario y sus respuestas durante la fase; si el registro no se puede leer, la traza sale sin esta sección.
@@ -137,6 +162,13 @@ function guardarContrato(estado, faseId, contrato, respuesta) {
 }
 
 function cerrar(estado, faseId, respuesta, contrato) {
+  const f = estado.fases[faseId];
+  // El agente ejecutó las pruebas él mismo: se cruza su mapeo de criterios con los reportes JUnit que dejó.
+  if (faseId === 'F6' && !f?.sinShell && contrato?.data && typeof contrato.data === 'object') {
+    try {
+      Object.assign(contrato.data, evidenciaCriterios({ ...estado, contratos: { ...estado.contratos, F6: contrato } }, (Date.parse(f.inicio) || Date.now()) - 2000));
+    } catch { /* sin reportes legibles: queda el mapeo del agente */ }
+  }
   const ev = evaluar(faseId, contrato, generalDe(estado), { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
   const sig = cerrarFase(estado, faseId, contrato, ev);
   guardarContrato(estado, faseId, contrato, respuesta);

@@ -7,9 +7,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ErrorAzure, crearPr, htmlATexto, leerItem, markdownItem, parsearRemoto, probar, ramas } from '../lib/azure.mjs';
 import { diff } from '../lib/git.mjs';
-import { crearPrCorrida, prepararPr } from '../lib/pr.mjs';
+import { bloqueoPr, crearPrCorrida, prepararPr } from '../lib/pr.mjs';
 import { crearCorrida, guardar } from '../lib/estado.mjs';
 import { evaluar, validar } from '../lib/contrato.mjs';
+import { registrarAceptacion } from '../lib/aceptacion.mjs';
 
 const PAT = 'pat-bueno';
 const REPO = { org: 'miorg', proyecto: 'Mi Proyecto', repo: 'mi-repo' };
@@ -182,6 +183,8 @@ test('PR de la corrida: rama de feature desde develop, commit solo de lo elegido
   fs.writeFileSync(path.join(r.proyecto, 'src', 'B.java'), 'class B {}\n');
   fs.writeFileSync(path.join(r.proyecto, 'README.md'), 'cambio ajeno\n');
   const e = corridaLista(r.proyecto);
+  assert.match(bloqueoPr(e), /falta la aceptación funcional/);
+  registrarAceptacion(e, { criterios: { GLOBAL: { estado: 'ok' } }, por: 'ana' });
 
   const p = await prepararPr(e);
   assert.equal(p.error, null);

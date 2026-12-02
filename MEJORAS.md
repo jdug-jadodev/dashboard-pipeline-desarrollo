@@ -14,11 +14,12 @@ Motivo: manejar terminal y dashboard a la vez era incómodo y el dashboard no ex
 | Paso | Qué | Estado |
 |---|---|---|
 | r1 | Quitar F1/F2, fases a pedido, aprobación del plan en el chat | ✅ |
-| r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | ✅ tonos distintos (atención, ok, fallo, fin), aviso visible con el texto, notificación del sistema si la pestaña está oculta, contador en el título y banner para activar el audio. Lo que necesita al usuario (atención, fallo) suena en bucle 30 s, hasta que hagas clic, pulses una tecla o «🔕 Silenciar» |
-| r3 | «🔐 La terminal pide permiso: …» en el dashboard con sonido | ✅ El servidor lee en vivo `~/.copilot/session-state/*/events.jsonl` (`permission.requested` sin `completed`, `ask_user` sin respuesta). Banner fijo con proyecto, rama, para qué y el comando/archivo. La alarma de 30 s la reproduce **el propio servidor** (Windows: `Alarm01.wav` con PowerShell; macOS/Linux: afplay/paplay), porque Chrome/Edge no dejan sonar una pestaña sin clic previo y congelan las de segundo plano; se corta al responder en la terminal, al hacer clic en el dashboard o con 🔕 (preferencia en `~/.pipeline-de-desarrollo/preferencias.json`, `PDD_SONIDO=0` la apaga). Se quita solo al responder en la terminal o al cerrar la sesión. Cubre Copilot CLI (también dentro de la terminal de IntelliJ/VS Code). **Pendiente:** el chat de IntelliJ y de VS Code no escribe ese registro, así que sus permisos aún no se detectan |
+| r2 | Dashboard: solo fases pedidas con su nombre, solo «Detener», avisos con sonido de lo que espera la terminal (y qué es) | ✅ tonos distintos (atención, ok, fallo, fin), aviso visible con el texto, notificación del sistema si la pestaña está oculta, contador en el título y banner para activar el audio. Lo que necesita al usuario (atención, fallo) suena en bucle 10 s, hasta que hagas clic, pulses una tecla o «🔕 Silenciar» |
+| r3 | «🔐 La terminal pide permiso: …» en el dashboard con sonido | ✅ El servidor lee en vivo `~/.copilot/session-state/*/events.jsonl` (`permission.requested` sin `completed`, `ask_user` sin respuesta). Banner fijo con proyecto, rama, para qué y el comando/archivo. La alarma de 10 s la reproduce **el propio servidor** (Windows: `Alarm01.wav` con PowerShell; macOS/Linux: afplay/paplay), porque Chrome/Edge no dejan sonar una pestaña sin clic previo y congelan las de segundo plano; se corta al responder en la terminal, al hacer clic en el dashboard o con 🔕 (preferencia en `~/.pipeline-de-desarrollo/preferencias.json`, `PDD_SONIDO=0` la apaga). Se quita solo al responder en la terminal o al cerrar la sesión. Cubre Copilot CLI (también dentro de la terminal de IntelliJ/VS Code). **Pendiente:** el chat de IntelliJ y de VS Code no escribe ese registro, así que sus permisos aún no se detectan |
 | r4 | Plan en lenguaje natural: explicación, riesgos con porqué/impacto/mitigación, pestaña «Resumen», diagrama de flujo por capas | |
-| r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | |
+| r5 | Aprobación del PR en el dashboard con evidencia (code review, pruebas, cobertura, seguridad, archivos) y justificación obligatoria | 🟡 pestaña «Aceptación y PR»: antes del PR pruebas tú la funcionalidad criterio por criterio (✔ funciona / ✗ no funciona → para revisión y solución / ⏭ después, con nota obligatoria si no es ✔). Se ve junto al resultado de las pruebas automáticas de cada criterio. Queda en `runs/<runId>/aceptacion.json` y `.md` y como tabla en la descripción del PR. Sin aceptación o con algún ✗ el PR queda bloqueado (también por `pdd pr`) |
 | r6 | Revisor configurable por proyecto (criterios fáciles de cambiar para otros proyectos) | |
+| r7 | Dashboard con menos información y más claro | ✅ sin los cuadros de fases de arriba; pestañas en orden de trabajo (Plan de implementación, **Implementación**, Conversación, Línea de tiempo, Archivos tocados, Pruebas y cobertura, Seguridad, Code review, Aceptación y PR, Consumo, Respuesta final) con ✓ ✗ ⏳ ⚠ en la etiqueta; las de fases no pedidas no aparecen. Cada pestaña de fase empieza con una cabecera (estado en palabras, agente, intentos, duración, créditos) y el detalle técnico (contrato, checks, intentos, respuesta) va plegado al final. Cinco chips en el encabezado. Abre en la pestaña de lo que está pasando |
 
 ## 1. Consumo de tokens y créditos por fase ✅ hecho
 
@@ -96,7 +97,7 @@ Reemplazar el texto plano por un resumen tipo reporte, con colores:
 ## 5. Azure DevOps: work item y pull request ✅ hecho (API REST directa, sin az ni MCP)
 - `pdd azure conectar`: guarda un PAT cifrado con DPAPI de Windows (`~/.pipeline-de-desarrollo/azure.json`). Permisos: Work Items (Read) y Code (Read & Write).
 - Iniciar por número: "@pipeline-de-desarrollo 1317075" → `pdd iniciar --item 1317075` lee HT/HU/tarea con padre, hijas y criterios de aceptación; se los pasa a refinamiento, arquitectura, plan, implementación, pruebas y revisión. `pdd item N` para solo verlo.
-- PR desde el dashboard (pestaña Code review, solo si F8 pasó): rama destino con la lista de ramas de Azure, rama origen (`feature/<id>-<slug>` si estás en una protegida), título, archivos del commit (marcados los que tocó la corrida) y vista previa de la descripción.
+- PR desde el dashboard (pestaña Aceptación y PR, solo si F8 pasó y aceptaste la funcionalidad): rama destino con la lista de ramas de Azure, rama origen (`feature/<id>-<slug>` si estás en una protegida), título, archivos del commit (marcados los que tocó la corrida) y vista previa de la descripción.
 - Al crear: commit solo de los archivos elegidos con mensaje `<id> resumen`, push con tus credenciales de git, PR con el reporte como descripción y el work item enlazado. Si ya existe un PR activo, lo reutiliza. También por terminal: `pdd pr --destino develop`.
 - Los agentes no pueden hacer commit/push durante la corrida (lo bloquea el hook).
 
@@ -106,11 +107,12 @@ Reemplazar el texto plano por un resumen tipo reporte, con colores:
 - GitHub como alternativa a Azure DevOps.
 - Probar con el PAT real en iconologia (las pruebas usan un Azure simulado).
 
-## 6. Criterios de aceptación validados con evidencia (F6)
-- Además de la cobertura, cada criterio de aceptación (de F1 o de la HU) queda como **cumple / no cumple** con su evidencia.
-- **Back:** se levanta el servicio o se usa la prueba de integración y se llama al endpoint. Se guarda la petición, la respuesta, el código HTTP y una captura.
-- **Front:** navegador headless (Edge/Playwright) recorre el flujo del criterio y guarda capturas de cada paso.
-- Las evidencias se muestran en el dashboard y en el reporte final.
+## 6. Criterios de aceptación validados con evidencia (F6) 🟡 parcial
+- ✅ El agente de Pruebas entrega `data.criteriosAceptacion` (qué prueba verifica cada criterio). El pipeline lo cruza con el resultado real de JUnit: cada criterio queda **verificado / falla / sin evidencia / sin prueba / manual**. Se ve en la pestaña «Pruebas y cobertura», en la traza `.md` de F6 («Verificación del pipeline») y el revisor (F8) la recibe como hecho verificado.
+- ✅ Aceptación funcional manual antes del PR (ver r5).
+- Las corridas anteriores a este cambio no tienen el mapeo; aparece desde la siguiente corrida.
+- **Pendiente back:** se levanta el servicio o se usa la prueba de integración y se llama al endpoint. Se guarda la petición, la respuesta, el código HTTP y una captura.
+- **Pendiente front:** navegador headless (Edge/Playwright) recorre el flujo del criterio y guarda capturas de cada paso.
 
 ## 7. Todo desde el dashboard (sin ir y volver a la terminal) ⛔ descartado por el reajuste (0)
 Se conserva solo la alarma (sonido + qué espera la terminal); responder se hace en la terminal o el chat.
@@ -185,8 +187,9 @@ Idea original:
 - Tema claro y oscuro, diseño adaptable a pantallas pequeñas y accesibilidad (contraste, teclado).
 - Pantallazos de antes y después para validar con el equipo.
 
-## 10. Borrar conversaciones y corridas del dashboard
-- Botón 🗑 en cada corrida y sesión de la lista lateral, con confirmación; también selección múltiple y "borrar todas las cerradas".
+## 10. Borrar conversaciones y corridas del dashboard 🟡 parcial
+- ✅ Las sesiones de Copilot sin corrida van plegadas en la barra lateral; cada una tiene 🗑 (al pasar el mouse) con confirmación. Borra `eventos/<sesión>.jsonl`. Las sesiones que pertenecen a una corrida no se borran (son su evidencia).
+- Pendiente: 🗑 en corridas, selección múltiple y "borrar todas las cerradas".
 - Borra: entrada en `~/.pipeline-de-desarrollo/corridas.json`, eventos de la sesión (`eventos/<sesión>.jsonl`) y, opcionalmente, la carpeta `runs/<runId>/` del repo.
 - No permite borrar una corrida en curso (primero se detiene).
 - Opción de archivar en vez de borrar y limpieza automática de corridas de más de N días (`retencion-dias` en la config).
@@ -212,17 +215,17 @@ Idea original:
 8. **Reducir el contexto del orquestador** (34 % del costo).
 
 ### 🟡 Medio: calidad y presentación
-9. **Interfaz más profesional (9)**.
+9. **Interfaz más profesional (9)** — 🟡 primer paso hecho (r7: pestañas claras, sin cuadros).
 10. **Respuesta final visual con estilos amables (3)**.
 11. **Plantilla de `criterios-pr.md`** por proyecto (4, pendiente).
 
 ### 🟢 Básico: comodidad
-12. **Borrar conversaciones y corridas (10)**.
+12. **Borrar conversaciones y corridas (10)** — 🟡 sesiones hechas, faltan corridas.
 13. **Resto del sonido (2):** sonido por transición, notificación del sistema, `sonido:` en la config.
 14. **Alias o instalador de `pdd`** en el PATH y mover el repo a un hosting de la empresa.
 
 ### 🔵 Futuro
-15. Criterios de aceptación con evidencia (6).
+15. Criterios de aceptación con evidencia (6) — 🟡 cruce con JUnit y aceptación manual hechos; faltan llamadas reales al endpoint y capturas.
 16. Crear HU/HT/subtareas desde F1, comentario en el work item, GitHub como alternativa (5, pendientes).
 17. Tokens en VS Code/IntelliJ vía OTel y comparativo pipeline vs. manual (1, pendientes).
 18. RAG (M5).
