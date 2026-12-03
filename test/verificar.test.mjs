@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { comandoDe, entornoJava, javaRequerida, leerJacoco, leerJUnit } from '../lib/verificar.mjs';
+import { comandoDe, entornoJava, javaRequerida, leerJacoco, leerJUnit, leerLcov, resumenConsola } from '../lib/verificar.mjs';
 import { proyectoTemporal } from './util.mjs';
 
 test('lee JUnit (fallidas con detalle) y JaCoCo (cobertura de los archivos cambiados, sin contar los de test)', () => {
@@ -21,6 +21,23 @@ test('lee JUnit (fallidas con detalle) y JaCoCo (cobertura de los archivos cambi
   assert.deepEqual(c.coberturaPorClase, [{ clase: 'Validador', cobertura: 90, lineas: 10 }]);
   assert.equal(leerJacoco([xml], []).alcance, 'proyecto');
   assert.equal(leerJacoco(['<report/>']), null);
+});
+
+test('front: cobertura lcov de los archivos cambiados (rutas absolutas o relativas, sin specs) y resumen de consola de Karma/Jest/Vitest', () => {
+  const repo = path.resolve('/ws/front');
+  const lcov = [
+    `SF:${path.join(repo, 'src', 'app', 'a.component.ts')}\nLF:10\nLH:9\nend_of_record`,
+    'SF:src\\app\\a.component.spec.ts\nLF:20\nLH:20\nend_of_record',
+    'SF:src/app/otro.ts\nLF:10\nLH:1\nend_of_record',
+  ].join('\n');
+  const c = leerLcov([lcov], ['../front/src/app/a.component.ts', 'front/src/app/a.component.spec.ts'], repo);
+  assert.deepEqual(c, { cobertura: 90, coberturaTotal: 75, alcance: 'archivos cambiados', coberturaPorClase: [{ clase: 'a.component', cobertura: 90, lineas: 10 }] });
+  assert.equal(leerLcov(['TN:\nend_of_record'], [], repo), null);
+
+  assert.deepEqual(resumenConsola(['\x1b[32mTOTAL: 3 FAILED, 97 SUCCESS\x1b[39m', 'Lines        : 95.33% ( 13428/14085 )']), { pruebas: { total: 100, fallidas: 3 }, coberturaTotal: 95.33 });
+  assert.deepEqual(resumenConsola(['Tests:       1 failed, 11 passed, 12 total', 'All files |   81.2 |  70 |  90 |   83.5 |']), { pruebas: { total: 12, fallidas: 1 }, coberturaTotal: 83.5 });
+  assert.deepEqual(resumenConsola(['      Tests  8 passed (8)']), { pruebas: { total: 8, fallidas: 0 }, coberturaTotal: null });
+  assert.deepEqual(resumenConsola(['nada']), { pruebas: null, coberturaTotal: null });
 });
 
 test('usa el JDK que pide el proyecto aunque JAVA_HOME apunte a otro, y el wrapper con ruta absoluta', (t) => {

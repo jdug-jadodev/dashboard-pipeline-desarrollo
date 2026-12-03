@@ -583,7 +583,8 @@ function paneQa(e) {
       f6.cobertura >= min ? `<em class="verde">✓ cumple</em> la mínima de ${min}%` : `<em class="rojo">✗ no cumple</em> la mínima de ${min}%`,
     );
   }
-  if (f6.coberturaTotal != null) html += metrica(dona(f6.coberturaTotal, { color: '#38bdf8' }), 'Cobertura total del proyecto', 'todo el código, no solo lo cambiado');
+  const multi = f6.repos?.length > 1;
+  if (f6.coberturaTotal != null) html += metrica(dona(f6.coberturaTotal, { color: '#38bdf8' }), multi ? 'Cobertura total (repo más bajo)' : 'Cobertura total del proyecto', 'todo el código, no solo lo cambiado');
   if (est != null && f6.cobertura != null) {
     const dif = f6.cobertura - est;
     html += metrica(
@@ -594,8 +595,9 @@ function paneQa(e) {
     );
   }
   html += '</div>';
+  if (multi) html += pruebasPorRepo(f6, min);
   html += f6.verificadoPor
-    ? '<div class="sello">🛡 <span><b>Verificado por el pipeline:</b> ejecutó las pruebas y leyó los reportes JUnit y JaCoCo; no se toma la palabra del agente.</span></div>'
+    ? '<div class="sello">🛡 <span><b>Verificado por el pipeline:</b> ejecutó las pruebas y leyó los reportes (JUnit, JaCoCo, lcov); no se toma la palabra del agente.</span></div>'
     : '<div class="sello me">⚠ <span>Resultados según el agente: el pipeline no las ejecutó.</span></div>';
   html += matrizCriterios(e);
   if (f6.pruebasCreadas?.length) {
@@ -604,9 +606,28 @@ function paneQa(e) {
       return `<div><span class="ic">🧪</span><b>${esc(base(a.archivo))}</b><span class="ruta" title="${esc(a.archivo)}">${esc(dir(a.archivo))}</span>${a.casos ? `<span class="pill">${a.casos} casos</span>` : ''}</div>`;
     }).join('')}</div>`;
   }
-  if (f6.coberturaPorClase?.length) html += `<h5>Cobertura por clase</h5><div class="hbs">${f6.coberturaPorClase.map((c) => fila(c.clase, Number(c.cobertura) || 0, min, colorCob(Number(c.cobertura) || 0, min))).join('')}</div>`;
+  if (f6.coberturaPorClase?.length) {
+    const grupos = multi ? [...new Set(f6.coberturaPorClase.map((c) => c.repo ?? ''))] : [''];
+    for (const g of grupos) {
+      const clases = f6.coberturaPorClase.filter((c) => !multi || (c.repo ?? '') === g);
+      html += `<h5>Cobertura por clase${multi && g ? ` · 📁 ${esc(g)}` : ''}</h5><div class="hbs">${clases.map((c) => fila(c.clase, Number(c.cobertura) || 0, min, colorCob(Number(c.cobertura) || 0, min))).join('')}</div>`;
+    }
+  }
   if (f6.comando) html += `<details><summary>Comando que ejecutó el pipeline</summary><code class="bloque">${esc(f6.comando)}</code></details>`;
   return html;
+}
+
+// Corrida de varios repos: pruebas y cobertura de cada uno (la de la corrida es la del repo más bajo).
+function pruebasPorRepo(f6, min) {
+  const tarjeta = (r) => {
+    const p = r.pruebas ?? { total: 0, fallidas: 0 };
+    const ok = p.total - (p.fallidas ?? 0);
+    const cob = r.cobertura;
+    const estadoPr = r.codigo ? `<em class="rojo">terminó con código ${esc(r.codigo)}</em>` : p.fallidas ? `<em class="rojo">${p.fallidas} fallan</em>` : p.total ? `<em class="verde">${num(ok)}/${num(p.total)} pasan</em>` : '<em>sin reporte de pruebas</em>';
+    const estadoCob = cob == null ? 'cobertura no medida' : `${cob >= min ? '<em class="verde">✓</em>' : '<em class="rojo">✗</em>'} ${esc(r.alcanceCobertura ?? 'cobertura')}${r.coberturaTotal != null && r.alcanceCobertura !== 'proyecto' ? ` · total ${num(r.coberturaTotal)}%` : ''}`;
+    return metrica(dona(cob ?? 0, { color: cob == null ? '#475569' : colorCob(cob, min), minimo: min, centro: cob == null ? '—' : undefined }), `📁 ${esc(r.repo)}`, `${estadoPr}<br>${estadoCob}`);
+  };
+  return `<h5>Por repositorio (${f6.repos.length})</h5><div class="mets">${f6.repos.map(tarjeta).join('')}</div>`;
 }
 
 // ---------- pruebas manuales (F9) ----------
