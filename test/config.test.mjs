@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases, modeloDeFase, fijarClaves } from '../lib/config.mjs';
 import { proyectoTemporal } from './util.mjs';
+import { estadoEn, instalarAgentes, leerCatalogo } from '../lib/catalogo.mjs';
 
 test('parsear acepta comentarios, reporta claves desconocidas y tolera las obsoletas', () => {
   const { valores, errores, obsoletas } = parsear('autonomia: autonomo  # comentario\nplan: "builder"\nfoo: bar\nlinea mala\nrefinar: epicureo\naprobar-en: dashboard');
@@ -135,4 +136,26 @@ test('effort inválido es error y fijarClaves cambia, agrega y borra sin tocar e
   assert.equal(f.F5.modelo, 'claude-opus-5.5');
   fijarClaves(archivo, { 'effort-plan': null });
   assert.doesNotMatch(fs.readFileSync(archivo, 'utf8'), /effort-plan/);
+});
+
+test('catálogo: instala agente con sus skills y las comunes, no pisa lo existente salvo --forzar', (t) => {
+  const p = proyectoTemporal({});
+  t.after(p.limpiar);
+  const dir = path.join(p.proyecto, '..', `cat-${path.basename(p.proyecto)}`);
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const escribir = (rel, txt = 'x') => { fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true }); fs.writeFileSync(path.join(dir, rel), txt); };
+  escribir('catalogo.json', JSON.stringify({ comunes: { claude: { skills: ['pdf'], contracts: true } }, agentes: { builder: { origen: 'claude', archivos: ['builder.md'], skills: ['builder'] }, sec: { origen: 'github', archivos: ['sec.agent.md'], skills: ['devops/cx'] } } }));
+  for (const r of ['claude/agents/builder.md', 'claude/skills/builder/SKILL.md', 'claude/skills/pdf/SKILL.md', 'claude/contracts/a.json', 'github/agents/sec.agent.md', 'github/skills/devops/cx/SKILL.md']) escribir(r, 'nuevo');
+  const cat = leerCatalogo(dir);
+  fs.mkdirSync(path.join(p.proyecto, '.claude', 'skills', 'pdf'), { recursive: true });
+  fs.writeFileSync(path.join(p.proyecto, '.claude', 'skills', 'pdf', 'SKILL.md'), 'propio');
+  const r = instalarAgentes(cat, p.proyecto, ['builder', 'sec']);
+  assert.deepEqual(r.omitidos, [path.join('.claude', 'skills', 'pdf')]);
+  assert.ok(fs.existsSync(path.join(p.proyecto, '.github', 'skills', 'devops', 'cx', 'SKILL.md')));
+  assert.ok(fs.existsSync(path.join(p.proyecto, '.claude', 'contracts', 'a.json')));
+  assert.equal(fs.readFileSync(path.join(p.proyecto, '.claude', 'skills', 'pdf', 'SKILL.md'), 'utf8'), 'propio');
+  assert.ok(estadoEn(cat, p.proyecto).every((a) => a.instalado));
+  instalarAgentes(cat, p.proyecto, ['builder'], { forzar: true });
+  assert.equal(fs.readFileSync(path.join(p.proyecto, '.claude', 'skills', 'pdf', 'SKILL.md'), 'utf8'), 'nuevo');
+  assert.throws(() => instalarAgentes(cat, p.proyecto, ['otro']), /no están en el catálogo: otro/);
 });

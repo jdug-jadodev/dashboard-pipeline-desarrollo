@@ -1,0 +1,57 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "qa-ranger-casos-prueba",
+  "live": {
+    "count": "distinctMatches",
+    "pattern": "\\b(?:TC|SEC|FRAUD|API|A11Y|PERF|UT)-\\d+\\b",
+    "label": "Casos de prueba (en vivo)",
+    "unitLabel": "casos"
+  },
+  "validator": "output-validator.mjs",
+  "policy": "qa-policy.json",
+  "primaryMetric": "product.casesDesigned",
+  "metrics": {
+    "product.requirementsTotal": {
+      "label": "Requisitos",
+      "unitLabel": "requisitos"
+    },
+    "product.requirementsExcluded": {
+      "label": "Requisitos excluidos",
+      "unitLabel": "requisitos"
+    },
+    "product.casesDesigned": {
+      "deliverable": true,
+      "label": "Casos diseñados",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.browser": {
+      "label": "Casos diseñados de navegador",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.api": {
+      "label": "Casos diseñados de API",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.unit": {
+      "label": "Casos diseñados unitarios",
+      "unitLabel": "casos"
+    },
+    "product.requirementsCoveredPercent": {
+      "label": "Cobertura de requisitos",
+      "unitLabel": "%",
+      "kind": "percent"
+    }
+  },
+  "preconditions": [
+    {
+      "id": "scope_defined",
+      "description": "Alcance y nivel de pruebas solicitados identificados."
+    },
+    {
+      "id": "requirements_available",
+      "description": "Fuentes y criterios de aceptación identificables."
+    }
+  ],
+  "requiredArtifacts": [["test_runbook"]]
+}

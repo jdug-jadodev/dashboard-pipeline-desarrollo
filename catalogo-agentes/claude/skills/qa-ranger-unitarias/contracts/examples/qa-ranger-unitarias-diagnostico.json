@@ -1,0 +1,50 @@
+{
+  "capabilityId": "qa-ranger-unitarias",
+  "status": "completed",
+  "summary": "Ejemplo ficticio: diagnóstico terminado. Líneas (77,59%) y ramas (60%) están por debajo de la meta del 95%.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Ejemplo ficticio: módulo de descuentos; se excluyen los archivos de prueba de la medición."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "coverage",
+      "kind": "coverage_report",
+      "path": "resources/qa/unit-tests/diagnostico/coverage-summary.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "diagnostic",
+      "kind": "diagnostic",
+      "path": "resources/qa/unit-tests/diagnostico/diagnostic.md"
+    },
+    {
+      "id": "plan",
+      "kind": "coverage_plan",
+      "path": "resources/qa/unit-tests/diagnostico/plan.md"
+    }
+  ],
+  "pending": [
+    {
+      "description": "Implementar los casos del plan de mejora y volver a medir.",
+      "owner": "QA"
+    }
+  ],
+  "data": {
+    "task": "diagnose",
+    "coverage": {
+      "scope": "descuentos.mjs"
+    },
+    "targetOverride": null,
+    "metrics": {
+      "product.unitCoverageTargetPercent": 95,
+      "product.unitLineCoveragePercent": 77.6,
+      "product.unitBranchCoveragePercent": 60,
+      "product.unitFunctionCoveragePercent": 100,
+      "product.unitStatementCoveragePercent": 77.6
+    }
+  }
+}

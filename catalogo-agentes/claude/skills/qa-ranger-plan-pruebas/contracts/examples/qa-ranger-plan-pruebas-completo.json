@@ -1,0 +1,44 @@
+{
+  "capabilityId": "qa-ranger-plan-pruebas",
+  "status": "completed",
+  "summary": "Plan de login preparado: AC-02 queda excluido con justificación.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Ejemplo ficticio: diseño de pruebas para login."
+    },
+    {
+      "id": "requirements_available",
+      "passed": true,
+      "evidence": "AC-01: acceder con datos válidos. AC-02: recuperar contraseña."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "plan",
+      "kind": "test_plan",
+      "path": "resources/qa/login/completo/plan.md"
+    }
+  ],
+  "pending": [
+    {
+      "description": "Planificar la recuperación de contraseña en una entrega posterior.",
+      "owner": "QA"
+    }
+  ],
+  "data": {
+    "deliverables": ["test_plan"],
+    "requirements": ["AC-01", "AC-02"],
+    "exclusions": [
+      {
+        "requirement": "AC-02",
+        "reason": "Fuera del alcance de esta entrega."
+      }
+    ],
+    "metrics": {
+      "product.requirementsInScope": 1,
+      "product.requirementsExcluded": 1
+    }
+  }
+}

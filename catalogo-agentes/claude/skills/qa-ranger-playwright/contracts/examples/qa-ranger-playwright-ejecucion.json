@@ -1,0 +1,58 @@
+{
+  "capabilityId": "qa-ranger-playwright",
+  "status": "completed",
+  "verdict": "GO",
+  "summary": "Ejemplo ficticio: ejecución completa del caso crítico TC-01 en chromium, leída del CTRF del reporter.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Objetivo y alcance ficticios definidos: TC-01 en chromium."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "ctrf",
+      "kind": "test_results",
+      "path": "resources/qa/login/reports/run-ejemplo/ctrf.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "report",
+      "kind": "report",
+      "path": "resources/qa/login/ejecucion/report.md"
+    },
+    {
+      "id": "casos",
+      "kind": "test_cases",
+      "path": "resources/qa/login/ejecucion/expected-cases.json",
+      "mediaType": "application/json"
+    }
+  ],
+  "pending": [],
+  "data": {
+    "task": "execute",
+    "exitCriteria": [
+      {
+        "id": "critical",
+        "status": "met",
+        "evidence": "Fixture: TC-01 pasó."
+      }
+    ],
+    "evidencePolicy": {
+      "level": "browser",
+      "required": ["video", "trace", "screenshot"],
+      "override": null
+    },
+    "metrics": {
+      "product.casesPlanned": 1,
+      "product.casesExecuted": 1,
+      "product.casesExecutedPercent": 100,
+      "product.casesPassedPercent": 100,
+      "product.casesExecuted.passed": 1,
+      "product.casesExecuted.failed": 0,
+      "product.casesExecuted.blocked": 0,
+      "product.casesPlanned.notRun": 0
+    }
+  }
+}

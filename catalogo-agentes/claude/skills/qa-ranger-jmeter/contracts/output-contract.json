@@ -1,0 +1,119 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "qa-ranger-jmeter",
+  "live": {
+    "count": "distinctMatches",
+    "pattern": "\\b(?:TC|SEC|FRAUD|API|A11Y|PERF|UT)-\\d+\\b",
+    "label": "Casos de prueba (en vivo)",
+    "unitLabel": "casos"
+  },
+  "validator": "output-validator.mjs",
+  "policy": "qa-policy.json",
+  "runLabel": {
+    "dataField": "evidencePolicy.level",
+    "labels": {
+      "browser": "Navegador",
+      "api": "API",
+      "unit": "Unitarias"
+    }
+  },
+  "primaryMetric": "product.casesExecuted",
+  "metrics": {
+    "product.requirementsTotal": {
+      "label": "Requisitos",
+      "unitLabel": "requisitos"
+    },
+    "product.requirementsExcluded": {
+      "label": "Requisitos excluidos",
+      "unitLabel": "requisitos"
+    },
+    "product.casesDesigned": {
+      "deliverable": true,
+      "label": "Casos diseñados",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.browser": {
+      "label": "Casos diseñados de navegador",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.api": {
+      "label": "Casos diseñados de API",
+      "unitLabel": "casos"
+    },
+    "product.casesDesigned.unit": {
+      "label": "Casos diseñados unitarios",
+      "unitLabel": "casos"
+    },
+    "product.requirementsCoveredPercent": {
+      "label": "Cobertura de requisitos",
+      "unitLabel": "%",
+      "kind": "percent"
+    },
+    "product.casesPlanned": {
+      "label": "Casos previstos",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    },
+    "product.casesExecuted": {
+      "deliverable": true,
+      "label": "Casos ejecutados",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    },
+    "product.casesExecutedPercent": {
+      "label": "Ejecución del plan",
+      "unitLabel": "%",
+      "kind": "percent",
+      "source": "machine_report"
+    },
+    "product.casesPassedPercent": {
+      "label": "Aprobación de lo ejecutado",
+      "unitLabel": "%",
+      "kind": "percent",
+      "source": "machine_report"
+    },
+    "product.casesExecuted.passed": {
+      "label": "Casos ejecutados aprobados",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    },
+    "product.casesExecuted.failed": {
+      "label": "Casos ejecutados fallidos",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    },
+    "product.casesExecuted.blocked": {
+      "label": "Casos ejecutados bloqueados",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    },
+    "product.casesPlanned.notRun": {
+      "label": "Casos previstos no ejecutados",
+      "unitLabel": "casos",
+      "source": "machine_report"
+    }
+  },
+  "verdicts": {
+    "values": ["GO", "GO with known risks", "NO-GO"],
+    "bad": ["NO-GO"]
+  },
+  "preconditions": [
+    {
+      "id": "scope_defined",
+      "description": "Objetivo, alcance, tarea y fuentes identificados."
+    }
+  ],
+  "tasks": ["design", "implement", "review", "diagnose", "execute", "report"],
+  "requiredArtifacts": [
+    ["test_cases", "test_plan", "test_code", "diagnostic", "report", "test_results"]
+  ],
+  "taskArtifacts": {
+    "design": [["test_cases", "test_plan"]],
+    "implement": [["test_code"], ["test_results"]],
+    "review": [["report"]],
+    "diagnose": [["diagnostic", "report"]],
+    "execute": [["test_results"], ["report"]],
+    "report": [["test_results"], ["report"]]
+  }
+}

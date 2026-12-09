@@ -1,0 +1,27 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "archi",
+      "status": "completed",
+      "summary": "Vistas C4 entregadas sin métricas.",
+      "checks": [],
+      "artifacts": [
+        {
+          "id": "c4",
+          "kind": "architecture_document",
+          "path": "resources/architecture/14-Vistas-C4.md"
+        },
+        {
+          "id": "decisiones",
+          "kind": "architecture_document",
+          "path": "resources/architecture/20-Decisiones-Arquitectonicas.md"
+        }
+      ],
+      "pending": [],
+      "data": {
+        "scenario": "A"
+      }
+    }
+  ]
+}

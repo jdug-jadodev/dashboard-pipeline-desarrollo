@@ -1,0 +1,18 @@
+{
+  "maxBlocks": 2,
+  "hookTimeoutMs": 25000,
+  "transcriptSettleMs": 3000,
+  "appDataFolder": "pap",
+  "limits": {
+    "summaryChars": 160,
+    "textChars": 400,
+    "checks": 30,
+    "artifacts": 100,
+    "pending": 20,
+    "results": 12,
+    "blockBytes": 32768,
+    "evidenceFileBytes": 5242880
+  },
+  "terminalSkillId": "terminal",
+  "usageLookbackMs": 21600000
+}

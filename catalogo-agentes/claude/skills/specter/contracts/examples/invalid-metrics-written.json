@@ -1,0 +1,33 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "specter",
+      "status": "completed",
+      "summary": "El agente escribió metrics: lo calcula el validador, así que se rechaza.",
+      "checks": [],
+      "artifacts": [
+        {
+          "id": "hu-01",
+          "kind": "user_story",
+          "path": "resources/functional/hu/hu-01-solicitar-vacaciones.md"
+        }
+      ],
+      "pending": [],
+      "data": {
+        "epic": "001-registro-solicitudes-vacaciones",
+        "metrics": {
+          "product.userStories": 1,
+          "product.technicalTasks": 0,
+          "product.subtasks": 0
+        }
+      },
+      "metrics": [
+        {
+          "id": "product.userStories",
+          "value": 10
+        }
+      ]
+    }
+  ]
+}

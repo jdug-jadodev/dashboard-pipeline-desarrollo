@@ -1,0 +1,52 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "specter",
+  "live": {
+    "count": "distinctMatches",
+    "pattern": "\\b(?:HU|TT)-\\d+\\b",
+    "label": "Ítems del backlog (en vivo)",
+    "unitLabel": "ítems"
+  },
+  "validator": "output-validator.mjs",
+  "primaryMetric": "product.userStories",
+  "metrics": {
+    "product.userStories": {
+      "deliverable": true,
+      "label": "Historias de usuario",
+      "unitLabel": "historias"
+    },
+    "product.technicalTasks": {
+      "deliverable": true,
+      "label": "Tareas técnicas",
+      "unitLabel": "tareas técnicas"
+    },
+    "product.subtasks": {
+      "deliverable": true,
+      "label": "Subtareas",
+      "unitLabel": "subtareas"
+    }
+  },
+  "agent": {
+    "resumable": true
+  },
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "epic": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 120,
+        "pattern": "\\S"
+      },
+      "metrics": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

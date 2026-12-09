@@ -1,0 +1,27 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "builder",
+      "status": "partial",
+      "summary": "Declara un porcentaje que no sale de sus conteos.",
+      "checks": [],
+      "artifacts": [],
+      "pending": [
+        {
+          "description": "Verificar el criterio de notificaciones por correo.",
+          "owner": "usuario"
+        }
+      ],
+      "data": {
+        "metrics": {
+          "product.generatedFiles": 6,
+          "product.generatedModules": 1,
+          "product.acceptanceCriteriaTotal": 4,
+          "product.acceptanceCriteriaMet": 3,
+          "product.acceptanceCriteriaMetPercent": 100
+        }
+      }
+    }
+  ]
+}

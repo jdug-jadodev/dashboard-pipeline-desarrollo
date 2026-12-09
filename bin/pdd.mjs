@@ -16,6 +16,7 @@ import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacione
 import { remoto } from '../lib/git.mjs';
 import { crearPrCorrida, entregarCorrida, entregarTodo, prepararPr } from '../lib/pr.mjs';
 import { esMultiRepo } from '../lib/repos.mjs';
+import { estadoEn, instalarAgentes, leerCatalogo } from '../lib/catalogo.mjs';
 import { ARCHIVOS as ARCHIVOS_PRUEBAS, crearPlantillas, fijarDatosPrueba, fijarEnv, fijarTablas, partirLista } from '../lib/pruebas-manuales.mjs';
 
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
@@ -1038,6 +1039,34 @@ async function escrituraCmd(o) {
     : `🔒 ${e.runId}: solo lectura fuera de las fases que permiten escribir.`);
 }
 
+// pdd agentes [instalar <nombres|todos> [--proyecto <ruta>] [--forzar]]
+function agentesCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const cat = leerCatalogo();
+  if (o._[1] === 'instalar') {
+    const pedidos = o._.slice(2).flatMap((x) => x.split(',')).map((x) => x.trim()).filter(Boolean);
+    const nombres = pedidos.some((x) => /^(todos|todo|all)$/i.test(x)) ? Object.keys(cat.agentes) : pedidos;
+    if (!nombres.length) { console.log(`Uso: pdd agentes instalar <nombres|todos> [--proyecto <ruta>] [--forzar]\n  hay: ${Object.keys(cat.agentes).join(', ')}`); process.exitCode = 1; return; }
+    let r;
+    try {
+      r = instalarAgentes(cat, proyecto, nombres, { forzar: Boolean(o.forzar) });
+    } catch (err) {
+      console.log(`✗ ${err.message}`);
+      process.exitCode = 1;
+      return;
+    }
+    console.log([
+      `✓ ${nombres.join(', ')} en ${proyecto}`,
+      r.copiados.length ? `  copiado (${r.copiados.length}):\n${r.copiados.map((x) => `    ${x}`).join('\n')}` : '  no faltaba nada',
+      r.omitidos.length ? `  ya existían, no los toqué (${r.omitidos.length}; --forzar los reemplaza):\n${r.omitidos.map((x) => `    ${x}`).join('\n')}` : '',
+      '  Recarga Copilot (reinicia la CLI o recarga VS Code) para que los vea; pdd detectar muestra la configuración del pipeline.',
+    ].filter(Boolean).join('\n'));
+    return;
+  }
+  const filas = estadoEn(cat, proyecto).map((a) => `  ${a.instalado ? '✓' : '·'} ${a.nombre.padEnd(16)} [${a.origen}] ${a.descripcion}${!a.instalado && a.faltan.length < 30 ? ` (faltan ${a.faltan.length})` : ''}`);
+  console.log([`Catálogo de agentes (✓ = ya está en ${proyecto}):`, ...filas, '  Instalar: pdd agentes instalar <nombres|todos> [--forzar]'].join('\n'));
+}
+
 const AYUDA = `pdd <comando>
   iniciar [--fases plan,implementar,...] [--titulo "..."] [--item <n>] [--guardar-config] [--preferir claude|github] [--nueva]   crea una corrida solo con las fases pedidas (plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; sin --fases van todas) (--item lee el work item de Azure DevOps; si hay una corrida abierta sin PR no inicia otra salvo con --nueva)
   estado [--json]          fases y resultado de la corrida actual
@@ -1055,6 +1084,7 @@ const AYUDA = `pdd <comando>
   cerrar [--motivo "..."]  cierra la corrida actual
   abrir                    abre el dashboard
   detectar                 lista agentes y la configuración resuelta
+  agentes [instalar <nombres|todos>] [--forzar]   catálogo del equipo (archi, builder, ranger, epicureo, agent-security): los copia con sus skills al proyecto
   azure conectar|estado|olvidar [--org <org>]   PAT de Azure DevOps (se guarda cifrado con DPAPI)
   item <n> [--json]        muestra un work item (HU, HT, bug, tarea…) de Azure DevOps
   pruebas init             plantillas de pruebas manuales (.env, datos.yml, datos-prueba.yml) en .pipeline-de-desarrollo/
@@ -1065,7 +1095,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, modelo: modeloCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, entrega: entregaCmd, entregar: entregarCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, modelo: modeloCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, entrega: entregaCmd, entregar: entregarCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, agentes: agentesCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];

@@ -1,0 +1,14 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "janus",
+      "status": "completed",
+      "summary": "Extracción en el chat sin métricas.",
+      "checks": [],
+      "artifacts": [],
+      "pending": [],
+      "data": {}
+    }
+  ]
+}

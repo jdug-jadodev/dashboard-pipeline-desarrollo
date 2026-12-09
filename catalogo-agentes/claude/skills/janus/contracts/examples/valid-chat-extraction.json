@@ -1,0 +1,22 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "janus",
+      "status": "completed",
+      "summary": "Requerimientos extraídos en el chat.",
+      "checks": [],
+      "artifacts": [],
+      "pending": [],
+      "data": {
+        "metrics": {
+          "product.functionalRequirements": 3,
+          "product.nonFunctionalRequirements": 1,
+          "product.technicalRequirements": 1,
+          "product.designElements": 0,
+          "product.extractedRequirements": 5
+        }
+      }
+    }
+  ]
+}

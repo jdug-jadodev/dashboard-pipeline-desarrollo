@@ -1,0 +1,32 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "specter",
+      "checks": [],
+      "pending": [],
+      "status": "completed",
+      "summary": "Declara 2 historias y lista un solo archivo de historia.",
+      "artifacts": [
+        {
+          "id": "hu-01",
+          "kind": "user_story",
+          "path": "resources/functional/hu/hu-01-solicitar-vacaciones.md"
+        },
+        {
+          "id": "tt-01",
+          "kind": "technical_task",
+          "path": "resources/functional/hu/tt-01-integrar-directorio.md"
+        }
+      ],
+      "data": {
+        "epic": "001-registro-solicitudes-vacaciones",
+        "metrics": {
+          "product.userStories": 2,
+          "product.technicalTasks": 1,
+          "product.subtasks": 0
+        }
+      }
+    }
+  ]
+}

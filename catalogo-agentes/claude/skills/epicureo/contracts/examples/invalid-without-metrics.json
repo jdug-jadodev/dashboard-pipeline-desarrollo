@@ -1,0 +1,49 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "epicureo",
+      "status": "completed",
+      "summary": "Especificación guardada sin declarar sus métricas.",
+      "checks": [
+        {
+          "id": "source_resolved",
+          "passed": true,
+          "evidence": "La necesidad llegó como texto libre en el chat."
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "spec",
+          "kind": "refined_need",
+          "path": "resources/functional/reqs/001-registro-solicitudes-vacaciones.md"
+        }
+      ],
+      "pending": [],
+      "data": {
+        "phase": "saved",
+        "round": 2,
+        "evaluation": [
+          {
+            "id": "purpose",
+            "score": 2,
+            "evidence": "Problema e impacto confirmados por el usuario."
+          },
+          {
+            "id": "scope",
+            "score": 3,
+            "evidence": "Incluye solicitud y aprobación; excluye nómina."
+          },
+          { "id": "success", "score": 3, "evidence": "Meta: aprobar en menos de 2 días hábiles." },
+          {
+            "id": "constraints",
+            "score": 2,
+            "evidence": "Debe integrarse con el directorio corporativo."
+          },
+          { "id": "actors", "score": 1, "evidence": "Colaborador, líder y talento humano." },
+          { "id": "priority", "score": 1, "evidence": "Prioridad alta para el próximo trimestre." }
+        ]
+      }
+    }
+  ]
+}

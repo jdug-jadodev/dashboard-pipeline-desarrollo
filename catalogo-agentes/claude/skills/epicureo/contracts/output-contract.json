@@ -1,0 +1,85 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "epicureo",
+  "live": {
+    "count": "lastMatch",
+    "pattern": "RONDA\\s+(\\d+)\\s*·\\s*ÍNDICE DE AMBIGÜEDAD:\\s*(\\d+)\\s*\\/\\s*100\\s*·\\s*([^\\n]+)",
+    "ignoreCase": true,
+    "valueGroup": 2,
+    "detail": "Ronda {1} · {3}",
+    "label": "Ambigüedad (en vivo)",
+    "unitLabel": "puntos"
+  },
+  "validator": "output-validator.mjs",
+  "policy": "ambiguity-rubric.json",
+  "primaryMetric": "product.ambiguityIndex",
+  "metrics": {
+    "product.ambiguityIndex": {
+      "label": "Índice de ambigüedad",
+      "unitLabel": "puntos",
+      "kind": "points",
+      "source": "model_evaluation"
+    },
+    "product.refinedNeeds": {
+      "deliverable": true,
+      "label": "Necesidades refinadas",
+      "unitLabel": "necesidades"
+    }
+  },
+  "agent": {
+    "resumable": true
+  },
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["phase", "round", "evaluation"],
+    "properties": {
+      "phase": {
+        "enum": [
+          "awaiting_source",
+          "clarifying",
+          "specification_ready",
+          "awaiting_destination",
+          "saved",
+          "delivered"
+        ]
+      },
+      "round": {
+        "type": ["integer", "null"],
+        "minimum": 0
+      },
+      "evaluation": {
+        "type": ["array", "null"],
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "score", "evidence"],
+          "properties": {
+            "id": {
+              "enum": ["purpose", "scope", "success", "constraints", "actors", "priority"]
+            },
+            "score": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "evidence": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "pattern": "\\S"
+            }
+          }
+        }
+      },
+      "metrics": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

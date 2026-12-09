@@ -1,0 +1,11 @@
+target/
+reports/
+__pycache__/
+.pytest_cache/
+.venv/
+.env
+*.log
+recordings/
+resources/qa/*/reports/
+resources/qa/*/test-results/
+resources/qa/*/*/*/selenium-*/

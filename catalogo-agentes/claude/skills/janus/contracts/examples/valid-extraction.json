@@ -1,0 +1,44 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "janus",
+      "status": "completed",
+      "summary": "Extraídos 1 RF y 1 RNF de la RFP de gestión de usuarios.",
+      "checks": [
+        {
+          "id": "source_read",
+          "passed": true,
+          "evidence": "Se leyó la RFP completa (12 páginas)."
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "rf-001",
+          "kind": "functional_requirement",
+          "path": "resources/functional/requests/RF-001-gestion-de-usuarios.md"
+        },
+        {
+          "id": "rnf-001",
+          "kind": "non_functional_requirement",
+          "path": "resources/architecture/definitions/RNF-001-tiempo-de-respuesta.md"
+        },
+        {
+          "id": "summary",
+          "kind": "executive_summary",
+          "path": "resources/summary/executive-summary.md"
+        }
+      ],
+      "pending": [],
+      "data": {
+        "metrics": {
+          "product.functionalRequirements": 1,
+          "product.nonFunctionalRequirements": 1,
+          "product.technicalRequirements": 0,
+          "product.designElements": 0,
+          "product.extractedRequirements": 2
+        }
+      }
+    }
+  ]
+}

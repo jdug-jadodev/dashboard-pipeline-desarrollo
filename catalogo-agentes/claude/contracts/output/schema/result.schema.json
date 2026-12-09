@@ -1,0 +1,138 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kit-ia:capability:0.2.0:result",
+  "title": "Resultado de una skill dentro del bloque [CONTRATO_SALIDA]",
+  "description": "Lo escribe el agente por cada skill aplicada en el turno. La identidad de la invocación la asigna el hook; metrics la agrega el validador y el agente nunca la escribe. Los topes son los de hook-config.json (limits).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["capabilityId", "status", "summary", "checks", "artifacts", "pending", "data"],
+  "properties": {
+    "capabilityId": { "$ref": "#/$defs/id" },
+    "resultId": {
+      "description": "Identificador local al bloque. Es obligatorio en la práctica cuando otro resultado usa parentResultId.",
+      "$ref": "#/$defs/id"
+    },
+    "parentCapabilityId": { "$ref": "#/$defs/id" },
+    "parentResultId": {
+      "description": "Referencia inequívoca al resultId de otro resultado del mismo bloque.",
+      "$ref": "#/$defs/id"
+    },
+    "status": {
+      "description": "completed, partial y failed cierran la invocación; input_required la deja abierta para el turno siguiente.",
+      "enum": ["completed", "partial", "input_required", "failed"]
+    },
+    "verdict": {
+      "description": "Dictamen de la skill; los valores admitidos los declara su output-contract.json.",
+      "$ref": "#/$defs/text",
+      "maxLength": 64
+    },
+    "summary": { "$ref": "#/$defs/text", "maxLength": 160 },
+    "checks": { "type": "array", "maxItems": 30, "items": { "$ref": "#/$defs/check" } },
+    "artifacts": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/artifact" } },
+    "pending": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/pending" } },
+    "metrics": {
+      "description": "Lo llena el validador con data.metrics tal cual (id y valor); el agente solo escribe data.metrics.",
+      "type": "array",
+      "items": { "$ref": "#/$defs/metric" }
+    },
+    "data": {
+      "type": ["object", "null"],
+      "description": "Datos mínimos de la skill; su output-contract.json o su validador los cierran."
+    }
+  },
+  "not": { "required": ["parentCapabilityId", "parentResultId"] },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "longText": { "$ref": "#/$defs/text", "maxLength": 400 },
+    "check": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "passed", "evidence"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "passed": { "type": "boolean" },
+        "evidence": { "$ref": "#/$defs/longText" }
+      }
+    },
+    "artifact": {
+      "description": "Referencia a lo producido: una ruta del proyecto o una URI. El contenido nunca viaja en el bloque.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "kind": { "$ref": "#/$defs/id" },
+        "path": { "$ref": "#/$defs/longText" },
+        "uri": { "type": "string", "maxLength": 400, "format": "uri" },
+        "mediaType": { "type": "string", "maxLength": 120, "pattern": "^[a-z]+/[a-zA-Z0-9.+-]+$" },
+        "digest": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sha256"],
+          "properties": { "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$" } }
+        }
+      },
+      "oneOf": [{ "required": ["path"] }, { "required": ["uri"] }]
+    },
+    "pending": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["description", "owner"],
+      "properties": {
+        "description": { "$ref": "#/$defs/longText" },
+        "owner": { "$ref": "#/$defs/longText" }
+      }
+    },
+    "metricId": {
+      "description": "camelCase con segmentos separados por punto (product.casesExecuted.passed).",
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)*$"
+    },
+    "metric": {
+      "description": "Una métrica viaja solo con su id y su valor. Su clase de número (kind), su origen (source), su etiqueta y su unidad se leen del output-contract.json de la skill.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "value"],
+      "properties": {
+        "id": { "$ref": "#/$defs/metricId" },
+        "value": { "type": ["number", "boolean", "null"] }
+      }
+    },
+    "metricValue": {
+      "description": "Qué valor admite cada clase de número. validate.mjs lo aplica a cada métrica con el kind que declara el output-contract.json (sin kind es count), porque la métrica no lo lleva.",
+      "type": "object",
+      "required": ["kind", "value"],
+      "properties": {
+        "kind": { "type": "string" },
+        "value": { "type": ["number", "boolean", "null"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "kind": { "const": "boolean" } } },
+          "then": { "properties": { "value": { "type": ["boolean", "null"] } } },
+          "else": { "properties": { "value": { "type": ["number", "null"] } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "count" } } },
+          "then": { "properties": { "value": { "type": ["integer", "null"], "minimum": 0 } } }
+        },
+        {
+          "if": { "properties": { "kind": { "const": "percent" } } },
+          "then": {
+            "properties": { "value": { "type": ["number", "null"], "minimum": 0, "maximum": 100 } }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": { "enum": ["points", "hours", "days", "weeks", "ms", "perSecond"] }
+            }
+          },
+          "then": { "properties": { "value": { "type": ["number", "null"], "minimum": 0 } } }
+        }
+      ]
+    }
+  }
+}

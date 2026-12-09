@@ -1,0 +1,58 @@
+{
+  "capabilityId": "qa-ranger-jmeter",
+  "status": "completed",
+  "verdict": "GO",
+  "summary": "Ejemplo ficticio completo de ejecución JMeter; no representa una prueba de carga real.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Objetivo y alcance ficticios definidos."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "ctrf",
+      "kind": "test_results",
+      "path": "resources/qa/rendimiento/reports/run-jmeter/ctrf.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "report",
+      "kind": "report",
+      "path": "resources/qa/rendimiento/ejecucion/report.md"
+    },
+    {
+      "id": "casos",
+      "kind": "test_cases",
+      "path": "resources/qa/rendimiento/ejecucion/expected-cases.json",
+      "mediaType": "application/json"
+    }
+  ],
+  "pending": [],
+  "data": {
+    "task": "execute",
+    "exitCriteria": [
+      {
+        "id": "sla-p95",
+        "status": "met",
+        "evidence": "Fixture: p95 180 ms < SLA acordado 250 ms; 0 errores."
+      }
+    ],
+    "evidencePolicy": {
+      "level": "api",
+      "required": ["raw_results"],
+      "override": null
+    },
+    "metrics": {
+      "product.casesPlanned": 1,
+      "product.casesExecuted": 1,
+      "product.casesExecutedPercent": 100,
+      "product.casesPassedPercent": 100,
+      "product.casesExecuted.passed": 1,
+      "product.casesExecuted.failed": 0,
+      "product.casesExecuted.blocked": 0,
+      "product.casesPlanned.notRun": 0
+    }
+  }
+}

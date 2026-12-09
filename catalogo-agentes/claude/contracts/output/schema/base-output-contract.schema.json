@@ -1,0 +1,199 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:kit-ia:capability:0.2.0:output-contract",
+  "title": "output-contract.json de contrato de una skill (contracts/output-contract.json)",
+  "description": "Solo admite los campos de esta lista. El archivo se copia al repo de cada proyecto, donde cualquiera con acceso al repo puede cambiarlo, así que un campo desconocido se rechaza en vez de ignorarse.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contractVersion", "capabilityId"],
+  "properties": {
+    "$schema": {
+      "description": "Ruta a este archivo. Con ella, VS Code muestra estas descripciones al pasar el mouse sobre cada campo del output-contract.json.",
+      "type": "string"
+    },
+    "contractVersion": { "const": "0.2.0" },
+    "capabilityId": { "$ref": "#/$defs/id" },
+    "validator": {
+      "description": "Ruta del validador de la skill, relativa a la carpeta de este archivo. Revisa la entrega al cerrar el turno y la rechaza si algo no cuadra.",
+      "$ref": "#/$defs/relativePath"
+    },
+    "policy": { "$ref": "#/$defs/relativePath" },
+    "extends": {
+      "description": "Ruta de otro output-contract.json, relativa a la carpeta de este archivo, del que se copian los campos. Un campo que este archivo también tiene reemplaza entero al copiado.",
+      "$ref": "#/$defs/relativePath"
+    },
+    "metrics": {
+      "description": "Las métricas de la skill. Cada una tiene un id, un nombre (label) y una unidad (unitLabel) en español. La skill reporta sus números en data.metrics con estos mismos ids, y PAP usa este nombre y esta unidad en la tarjeta y en la API.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/metricId" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["label", "unitLabel"],
+        "properties": {
+          "label": { "$ref": "#/$defs/label" },
+          "unitLabel": {
+            "description": "Unidad que el usuario ve junto al número, por ejemplo \"puntos\", \"requerimientos\" o \"%\".",
+            "$ref": "#/$defs/label"
+          },
+          "kind": {
+            "description": "Tipo de número que se acepta. Si falta, es count: un entero de 0 en adelante. Un porcentaje lleva kind percent y unitLabel \"%\".",
+            "enum": [
+              "count",
+              "percent",
+              "boolean",
+              "points",
+              "hours",
+              "days",
+              "weeks",
+              "ms",
+              "perSecond"
+            ]
+          },
+          "source": {
+            "description": "De dónde sale el número. model_evaluation: lo estima el modelo, como las horas o la ambigüedad. machine_report: se copia del reporte de una herramienta. Si falta, la skill lo cuenta sobre lo que entregó.",
+            "enum": ["machine_report", "model_evaluation"]
+          },
+          "deliverable": {
+            "type": "boolean",
+            "description": "true si la métrica cuenta algo que la skill produjo, como slides, casos o documentos. Con un valor mayor que 0, el turno cuenta como entrega. Las métricas de calidad, las metas y los desgloses no lo llevan."
+          },
+          "target": {
+            "description": "Id de la métrica que es la meta de este porcentaje, por ejemplo la meta de cobertura. La tarjeta la muestra como una marca sobre la barra.",
+            "$ref": "#/$defs/metricId"
+          }
+        }
+      }
+    },
+    "primaryMetric": {
+      "description": "Id de la métrica que la tarjeta muestra en grande. Tiene que estar en metrics.",
+      "$ref": "#/$defs/metricId"
+    },
+    "verdicts": {
+      "description": "Veredictos que la skill puede dar. values va del mejor al peor y bad lista los que la tarjeta pinta como malos.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["values", "bad"],
+      "properties": {
+        "values": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/label" }
+        },
+        "bad": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/label" } }
+      }
+    },
+    "agent": {
+      "description": "Funciones de PAP que usa la skill. Solo se aceptan las de esta lista.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "container": { "type": "boolean" },
+        "profileMemory": { "type": "boolean" },
+        "resumable": { "type": "boolean" }
+      }
+    },
+    "runLabel": {
+      "description": "Nombre que distingue varias corridas de la skill en un mismo turno. Se lee del campo de data que indica dataField, por ejemplo evidencePolicy.level, y se traduce con labels.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["dataField", "labels"],
+      "properties": {
+        "dataField": {
+          "type": "string",
+          "maxLength": 120,
+          "pattern": "^[a-zA-Z][a-zA-Z0-9]*(?:\\.[a-zA-Z][a-zA-Z0-9]*)*$"
+        },
+        "labels": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/label" }
+        }
+      }
+    },
+    "live": {
+      "description": "Número que PAP muestra en vivo mientras la skill trabaja.",
+      "$ref": "#/$defs/live"
+    },
+    "dataSchema": {
+      "description": "Esquema JSON de lo que la skill puede enviar en data.",
+      "type": "object"
+    },
+    "preconditions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "description"],
+        "properties": { "id": { "$ref": "#/$defs/id" }, "description": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "tasks": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+    "requiredArtifacts": { "$ref": "#/$defs/artifactAlternatives" },
+    "taskArtifacts": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/id" },
+      "additionalProperties": { "$ref": "#/$defs/artifactAlternatives" }
+    }
+  },
+  "$defs": {
+    "id": { "type": "string", "maxLength": 120, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+    "metricId": {
+      "type": "string",
+      "maxLength": 120,
+      "pattern": "^[a-z][a-zA-Z0-9]*(?:\\.[a-z][a-zA-Z0-9]*)*$"
+    },
+    "text": { "type": "string", "minLength": 1, "pattern": "\\S" },
+    "label": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "\\S" },
+    "relativePath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200,
+      "pattern": "^[^\\\\:]+$"
+    },
+    "artifactAlternatives": {
+      "type": "array",
+      "items": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/id" } }
+    },
+    "live": {
+      "description": "Cómo se calcula el número en vivo mientras el agente responde. count dice qué contar: distinctMatches, los textos distintos que cumplen pattern; matches, todos; lastMatch, el grupo valueGroup del último; writes, los archivos que escribió el agente, sin pattern. detail es el texto de apoyo: {n} se reemplaza por el grupo n del último texto encontrado, y solo va con lastMatch.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["count", "label", "unitLabel"],
+      "properties": {
+        "count": { "enum": ["distinctMatches", "matches", "lastMatch", "writes"] },
+        "pattern": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "ignoreCase": { "type": "boolean" },
+        "valueGroup": { "type": "integer", "minimum": 1, "maximum": 9 },
+        "detail": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "\\S" },
+        "label": { "$ref": "#/$defs/label" },
+        "unitLabel": { "$ref": "#/$defs/label" }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "count": { "const": "writes" } } },
+          "then": {
+            "not": {
+              "anyOf": [
+                { "required": ["pattern"] },
+                { "required": ["ignoreCase"] },
+                { "required": ["valueGroup"] },
+                { "required": ["detail"] }
+              ]
+            }
+          },
+          "else": { "required": ["pattern"] }
+        },
+        {
+          "if": { "properties": { "count": { "const": "lastMatch" } } },
+          "then": { "required": ["valueGroup"] },
+          "else": {
+            "not": { "anyOf": [{ "required": ["valueGroup"] }, { "required": ["detail"] }] }
+          }
+        }
+      ]
+    }
+  }
+}

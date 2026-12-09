@@ -1,0 +1,16 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "specter",
+      "checks": [],
+      "pending": [],
+      "status": "completed",
+      "summary": "Desglose en el chat sin declarar sus métricas.",
+      "artifacts": [],
+      "data": {
+        "epic": "001-registro-solicitudes-vacaciones"
+      }
+    }
+  ]
+}

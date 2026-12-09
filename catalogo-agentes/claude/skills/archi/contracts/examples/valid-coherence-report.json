@@ -1,0 +1,48 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "archi",
+      "status": "partial",
+      "summary": "Vistas C4 y decisiones documentadas; la auditoría de coherencia dejó 2 errores abiertos.",
+      "checks": [
+        {
+          "id": "coherence_run",
+          "passed": false,
+          "evidence": "validate_architecture_coherence.py --strict devolvió 2 errores."
+        }
+      ],
+      "artifacts": [
+        {
+          "id": "c4",
+          "kind": "architecture_document",
+          "path": "resources/architecture/14-Vistas-C4.md"
+        },
+        {
+          "id": "decisiones",
+          "kind": "architecture_document",
+          "path": "resources/architecture/20-Decisiones-Arquitectonicas.md"
+        },
+        {
+          "id": "coherence",
+          "kind": "coherence_report",
+          "path": "resources/architecture/coherence-report.json"
+        }
+      ],
+      "pending": [
+        {
+          "description": "Corregir el QA-02 y el TP-003 y reejecutar la auditoría.",
+          "owner": "agente"
+        }
+      ],
+      "data": {
+        "scenario": "A",
+        "metrics": {
+          "product.architectureDocuments": 2,
+          "product.diagrams": 3,
+          "product.architectureDecisions": 2
+        }
+      }
+    }
+  ]
+}

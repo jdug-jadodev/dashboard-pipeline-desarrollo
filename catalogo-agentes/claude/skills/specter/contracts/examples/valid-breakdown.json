@@ -1,0 +1,38 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "specter",
+      "checks": [
+        {
+          "id": "epic_read",
+          "passed": true,
+          "evidence": "Se leyó resources/functional/reqs/001-registro-solicitudes-vacaciones.md."
+        }
+      ],
+      "pending": [],
+      "status": "completed",
+      "summary": "Épica de vacaciones desglosada en 1 historia y 1 tarea técnica.",
+      "artifacts": [
+        {
+          "id": "hu-01",
+          "kind": "user_story",
+          "path": "resources/functional/hu/hu-01-solicitar-vacaciones.md"
+        },
+        {
+          "id": "tt-01",
+          "kind": "technical_task",
+          "path": "resources/functional/hu/tt-01-integrar-directorio.md"
+        }
+      ],
+      "data": {
+        "epic": "001-registro-solicitudes-vacaciones",
+        "metrics": {
+          "product.userStories": 1,
+          "product.technicalTasks": 1,
+          "product.subtasks": 2
+        }
+      }
+    }
+  ]
+}

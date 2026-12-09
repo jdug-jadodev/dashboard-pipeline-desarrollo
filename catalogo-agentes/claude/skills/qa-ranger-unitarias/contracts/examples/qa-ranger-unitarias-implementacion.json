@@ -1,0 +1,79 @@
+{
+  "capabilityId": "qa-ranger-unitarias",
+  "status": "completed",
+  "verdict": "GO",
+  "summary": "Ejemplo ficticio: dos casos unitarios implementados, verificados y con la meta del 95% acreditada.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Ejemplo ficticio: funciones del módulo de precios, sin integración."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "tests",
+      "kind": "test_code",
+      "path": "resources/qa/unit-tests/implementacion/tests.md"
+    },
+    {
+      "id": "ctrf",
+      "kind": "test_results",
+      "path": "resources/qa/unit-tests/run-unitarias/ctrf.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "coverage",
+      "kind": "coverage_report",
+      "path": "resources/qa/unit-tests/run-unitarias/coverage-summary.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "report",
+      "kind": "report",
+      "path": "resources/qa/unit-tests/implementacion/report.md"
+    },
+    {
+      "id": "casos",
+      "kind": "test_cases",
+      "path": "resources/qa/unit-tests/implementacion/expected-cases.json",
+      "mediaType": "application/json"
+    }
+  ],
+  "pending": [],
+  "data": {
+    "task": "implement",
+    "coverageTargetRequired": true,
+    "coverage": {
+      "scope": "src/pricing"
+    },
+    "targetOverride": null,
+    "exitCriteria": [
+      {
+        "id": "unitarias",
+        "status": "met",
+        "evidence": "Fixture: las dos pruebas unitarias pasaron."
+      }
+    ],
+    "evidencePolicy": {
+      "level": "unit",
+      "required": ["raw_results"],
+      "override": null
+    },
+    "metrics": {
+      "product.casesPlanned": 2,
+      "product.casesExecuted": 2,
+      "product.casesExecutedPercent": 100,
+      "product.casesPassedPercent": 100,
+      "product.casesExecuted.passed": 2,
+      "product.casesExecuted.failed": 0,
+      "product.casesExecuted.blocked": 0,
+      "product.casesPlanned.notRun": 0,
+      "product.unitCoverageTargetPercent": 95,
+      "product.unitLineCoveragePercent": 97.5,
+      "product.unitBranchCoveragePercent": 95,
+      "product.unitFunctionCoveragePercent": 100,
+      "product.unitStatementCoveragePercent": 97.5
+    }
+  }
+}

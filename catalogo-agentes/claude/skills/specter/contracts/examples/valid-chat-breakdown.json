@@ -1,0 +1,21 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "specter",
+      "checks": [],
+      "pending": [],
+      "status": "completed",
+      "summary": "Épica desglosada en el chat: 4 historias y 3 tareas técnicas.",
+      "artifacts": [],
+      "data": {
+        "epic": "001-registro-solicitudes-vacaciones",
+        "metrics": {
+          "product.userStories": 4,
+          "product.technicalTasks": 3,
+          "product.subtasks": 5
+        }
+      }
+    }
+  ]
+}

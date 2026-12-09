@@ -1,0 +1,36 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "qa-ranger-plan-pruebas",
+  "live": {
+    "count": "distinctMatches",
+    "pattern": "Requisito en alcance: \\S+",
+    "label": "Requisitos en alcance (en vivo)",
+    "unitLabel": "requisitos"
+  },
+  "validator": "output-validator.mjs",
+  "policy": "qa-policy.json",
+  "primaryMetric": "product.requirementsInScope",
+  "metrics": {
+    "product.requirementsInScope": {
+      "deliverable": true,
+      "label": "Requisitos en alcance",
+      "unitLabel": "requisitos"
+    },
+    "product.requirementsExcluded": {
+      "label": "Requisitos excluidos",
+      "unitLabel": "requisitos"
+    }
+  },
+  "preconditions": [
+    {
+      "id": "scope_defined",
+      "description": "Alcance y nivel de pruebas solicitados identificados."
+    },
+    {
+      "id": "requirements_available",
+      "description": "Fuentes y criterios de aceptación identificables."
+    }
+  ],
+  "requiredArtifacts": [["test_plan"]]
+}

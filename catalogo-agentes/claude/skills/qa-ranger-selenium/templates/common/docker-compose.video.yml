@@ -1,0 +1,21 @@
+services:
+  chrome:
+    image: selenium/standalone-chrome:4.48.0-20260905
+    container_name: selenium-qa-chrome
+    ports:
+      - "4444:4444"
+    shm_size: 2gb
+    environment:
+      SE_NODE_MAX_SESSIONS: "1"
+  video:
+    image: selenium/video:ffmpeg-8.1-20260905
+    container_name: selenium-qa-video
+    depends_on:
+      - chrome
+    environment:
+      DISPLAY_CONTAINER_NAME: selenium-qa-chrome
+      SE_VIDEO_FILE_NAME: auto
+      SE_VIDEO_EVENT_DRIVEN: "false"
+      SE_RECORD_VIDEO: "true"
+    volumes:
+      - ./recordings:/videos

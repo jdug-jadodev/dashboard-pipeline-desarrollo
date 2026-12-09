@@ -1,0 +1,45 @@
+{
+  "descripcion": "Agentes elegidos de los proyectos PersonalSoft y sus dependencias. Se instalan en un proyecto con: pdd agentes instalar <nombres|todos>",
+  "fuentes": {
+    "claude": "963-grmovilidad-csmovilidad-fr/.claude (versión más reciente, 17-nov-2026)",
+    "github": "963-grmovilidad-csmovilidad-ms/.github"
+  },
+  "comunes": {
+    "claude": {
+      "skills": ["frontend-design", "manual-de-marca"],
+      "contracts": true
+    }
+  },
+  "agentes": {
+    "archi": {
+      "origen": "claude",
+      "descripcion": "Arquitectura de software: diseño, diagramas, decisiones y auditoría.",
+      "archivos": ["archi.md", "archi.agent.md"],
+      "skills": ["archi"]
+    },
+    "builder": {
+      "origen": "claude",
+      "descripcion": "Implementa cambios respetando el proyecto y ejecuta las pruebas.",
+      "archivos": ["builder.md", "builder.agent.md"],
+      "skills": ["builder"]
+    },
+    "ranger": {
+      "origen": "claude",
+      "descripcion": "QA: diseña, automatiza y ejecuta pruebas (unitarias, Playwright, Karate, Selenium, JMeter).",
+      "archivos": ["ranger.md"],
+      "skills": ["ranger", "qa-ranger-plan-pruebas", "qa-ranger-casos-prueba", "qa-ranger-playwright", "qa-ranger-karate", "qa-ranger-unitarias", "qa-ranger-selenium", "qa-ranger-jmeter"]
+    },
+    "epicureo": {
+      "origen": "claude",
+      "descripcion": "Refina necesidades (índice de ambigüedad) y las desglosa en historias y tareas.",
+      "archivos": ["epicureo.md"],
+      "skills": ["epicureo", "janus", "specter"]
+    },
+    "agent-security": {
+      "origen": "github",
+      "descripcion": "Gate de seguridad tipo Checkmarx (SAST/SCA/IaC/secretos + OWASP API Top 10) sobre el diff.",
+      "archivos": ["agent-security.agent.md"],
+      "skills": ["security-analysis-checkmarx", "devops/checkmarx-pipeline"]
+    }
+  }
+}

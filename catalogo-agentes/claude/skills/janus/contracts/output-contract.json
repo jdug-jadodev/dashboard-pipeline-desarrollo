@@ -1,0 +1,56 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "janus",
+  "live": {
+    "count": "distinctMatches",
+    "pattern": "\\b(?:RF|RNF|RT|RD)-\\d+\\b",
+    "label": "Requerimientos detectados (en vivo)",
+    "unitLabel": "requerimientos"
+  },
+  "validator": "output-validator.mjs",
+  "primaryMetric": "product.extractedRequirements",
+  "metrics": {
+    "product.extractedRequirements": {
+      "deliverable": true,
+      "label": "Requerimientos extraídos",
+      "unitLabel": "requerimientos"
+    },
+    "product.functionalRequirements": {
+      "deliverable": true,
+      "label": "Requerimientos funcionales",
+      "unitLabel": "requerimientos"
+    },
+    "product.nonFunctionalRequirements": {
+      "deliverable": true,
+      "label": "Requerimientos no funcionales",
+      "unitLabel": "requerimientos"
+    },
+    "product.technicalRequirements": {
+      "deliverable": true,
+      "label": "Requerimientos técnicos",
+      "unitLabel": "requerimientos"
+    },
+    "product.designElements": {
+      "deliverable": true,
+      "label": "Requerimientos de diseño",
+      "unitLabel": "requerimientos"
+    }
+  },
+  "agent": {
+    "resumable": true
+  },
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "metrics": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

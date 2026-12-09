@@ -1,0 +1,23 @@
+{
+  "capabilityId": "qa-ranger-karate",
+  "status": "completed",
+  "summary": "Ejemplo ficticio del contrato QA.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Objetivo y alcance ficticios definidos."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "report",
+      "kind": "report",
+      "path": "resources/qa/api/revision/report.md"
+    }
+  ],
+  "pending": [],
+  "data": {
+    "task": "review"
+  }
+}

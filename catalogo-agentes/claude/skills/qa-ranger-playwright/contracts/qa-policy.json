@@ -1,0 +1,51 @@
+{
+  "contractVersion": "0.2.0",
+  "policyId": "qa",
+  "priorities": ["critical", "high", "medium", "low"],
+  "caseStates": {
+    "passed": "passed",
+    "failed": "failed",
+    "timedOut": "failed",
+    "blocked": "blocked",
+    "interrupted": "blocked",
+    "skipped": "not-run",
+    "not-run": "not-run",
+    "unknown": "not-run"
+  },
+  "artifactKinds": {
+    "strategy": "resources/qa/",
+    "test_plan": "resources/qa/",
+    "test_runbook": "resources/qa/",
+    "diagnostic": "resources/qa/",
+    "coverage_plan": "resources/qa/",
+    "report": "resources/qa/",
+    "raw_results": "resources/qa/",
+    "test_results": "resources/qa/",
+    "manifest": "resources/qa/",
+    "evidence": "resources/qa/",
+    "test_cases": "resources/qa/",
+    "test_code": null,
+    "video": "resources/qa/",
+    "trace": "resources/qa/",
+    "screenshot": "resources/qa/",
+    "log": "resources/qa/"
+  },
+  "assessmentPolicy": {
+    "blockingPriority": "critical",
+    "emptyRun": "NO-GO",
+    "unpassedCritical": "NO-GO",
+    "runErrors": "NO-GO",
+    "unmetExitCriteria": "NO-GO",
+    "incompleteOrUnknown": "GO with known risks",
+    "allSatisfied": "GO"
+  },
+  "evidencePolicy": {
+    "kinds": ["raw_results", "log", "video", "trace", "screenshot"],
+    "defaults": {
+      "browser": ["video", "trace", "screenshot"],
+      "api": ["raw_results"],
+      "unit": ["raw_results"]
+    },
+    "override": "Solo por instrucción explícita del encargo; registrar motivo. No reducir por defecto en CI."
+  }
+}

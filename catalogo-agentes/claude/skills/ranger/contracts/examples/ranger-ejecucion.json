@@ -1,0 +1,73 @@
+{
+  "capabilityId": "ranger",
+  "status": "completed",
+  "verdict": "NO-GO",
+  "summary": "Reporte terminado con recomendación NO-GO: TC-01 pasó y el caso crítico TC-02 no aparece en el CTRF de la corrida.",
+  "checks": [
+    {
+      "id": "scope_defined",
+      "passed": true,
+      "evidence": "Evaluar la corrida ficticia contra los dos casos previstos en chromium."
+    },
+    {
+      "id": "results_available",
+      "passed": true,
+      "evidence": "Fixture ilustrativa con un caso pasado y otro no ejecutado."
+    },
+    {
+      "id": "criteria_reviewed",
+      "passed": true,
+      "evidence": "El plan exige completar los casos críticos."
+    }
+  ],
+  "artifacts": [
+    {
+      "id": "ctrf",
+      "kind": "test_results",
+      "path": "resources/qa/login/reports/run-ranger/ctrf.json",
+      "mediaType": "application/json"
+    },
+    {
+      "id": "report",
+      "kind": "report",
+      "path": "resources/qa/login/ejecucion/report.md"
+    },
+    {
+      "id": "casos",
+      "kind": "test_cases",
+      "path": "resources/qa/login/ejecucion/expected-cases.json",
+      "mediaType": "application/json"
+    }
+  ],
+  "pending": [
+    {
+      "description": "Ejecutar TC-02 y actualizar la evaluación de la corrida.",
+      "owner": "QA"
+    }
+  ],
+  "data": {
+    "task": "report",
+    "exitCriteria": [
+      {
+        "id": "critical-cases",
+        "status": "failed",
+        "evidence": "TC-02 no fue ejecutado."
+      }
+    ],
+    "evidencePolicy": {
+      "level": "browser",
+      "required": ["video", "trace", "screenshot"],
+      "override": null
+    },
+    "metrics": {
+      "product.casesPlanned": 2,
+      "product.casesExecuted": 1,
+      "product.casesExecutedPercent": 50,
+      "product.casesPassedPercent": 100,
+      "product.casesExecuted.passed": 1,
+      "product.casesExecuted.failed": 0,
+      "product.casesExecuted.blocked": 0,
+      "product.casesPlanned.notRun": 1
+    }
+  }
+}

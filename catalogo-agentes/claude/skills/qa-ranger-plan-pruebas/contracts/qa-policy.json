@@ -1,0 +1,23 @@
+{
+  "contractVersion": "0.2.0",
+  "policyId": "qa",
+  "artifactKinds": {
+    "strategy": "resources/qa/",
+    "test_plan": "resources/qa/",
+    "test_runbook": "resources/qa/",
+    "diagnostic": "resources/qa/",
+    "coverage_plan": "resources/qa/",
+    "report": "resources/qa/",
+    "raw_results": "resources/qa/",
+    "test_results": "resources/qa/",
+    "manifest": "resources/qa/",
+    "coverage_report": "resources/qa/",
+    "evidence": "resources/qa/",
+    "test_cases": "resources/qa/",
+    "test_code": null,
+    "video": "resources/qa/",
+    "trace": "resources/qa/",
+    "screenshot": "resources/qa/",
+    "log": "resources/qa/"
+  }
+}

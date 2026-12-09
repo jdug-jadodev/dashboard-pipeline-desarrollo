@@ -1,0 +1,12 @@
+{
+  "readyThreshold": 15,
+  "maxClarificationRounds": 4,
+  "dimensions": [
+    { "id": "purpose", "label": "Propósito y JTBD", "max": 25 },
+    { "id": "scope", "label": "Alcance y límites", "max": 25 },
+    { "id": "success", "label": "Criterios de éxito", "max": 20 },
+    { "id": "constraints", "label": "Restricciones", "max": 15 },
+    { "id": "actors", "label": "Actores", "max": 10 },
+    { "id": "priority", "label": "Prioridad", "max": 5 }
+  ]
+}

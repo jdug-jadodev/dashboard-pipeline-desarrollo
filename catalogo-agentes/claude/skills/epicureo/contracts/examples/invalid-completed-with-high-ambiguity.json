@@ -1,0 +1,53 @@
+{
+  "contractVersion": "0.2.0",
+  "results": [
+    {
+      "capabilityId": "epicureo",
+      "status": "completed",
+      "summary": "Especificación cerrada aunque el índice sigue en 40: debería ser partial con sus pendientes.",
+      "checks": [],
+      "artifacts": [],
+      "pending": [],
+      "data": {
+        "phase": "delivered",
+        "round": 4,
+        "evaluation": [
+          {
+            "id": "purpose",
+            "score": 10,
+            "evidence": "El impacto de no resolverlo sigue sin cuantificar."
+          },
+          {
+            "id": "scope",
+            "score": 10,
+            "evidence": "No se definió qué pasa con las solicitudes retroactivas."
+          },
+          {
+            "id": "success",
+            "score": 10,
+            "evidence": "No hay meta de tiempo de aprobación."
+          },
+          {
+            "id": "constraints",
+            "score": 5,
+            "evidence": "Integración con nómina sin confirmar."
+          },
+          {
+            "id": "actors",
+            "score": 3,
+            "evidence": "No se sabe quién aprueba en ausencia del líder."
+          },
+          {
+            "id": "priority",
+            "score": 2,
+            "evidence": "Fecha objetivo sin definir."
+          }
+        ],
+        "metrics": {
+          "product.ambiguityIndex": 40,
+          "product.refinedNeeds": 1
+        }
+      }
+    }
+  ]
+}

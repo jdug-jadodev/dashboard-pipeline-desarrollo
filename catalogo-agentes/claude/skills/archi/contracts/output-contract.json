@@ -1,0 +1,49 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "archi",
+  "live": {
+    "count": "matches",
+    "pattern": "```mermaid",
+    "label": "Diagramas generados (en vivo)",
+    "unitLabel": "diagramas"
+  },
+  "validator": "output-validator.mjs",
+  "primaryMetric": "product.architectureDocuments",
+  "metrics": {
+    "product.architectureDocuments": {
+      "deliverable": true,
+      "label": "Documentos de arquitectura",
+      "unitLabel": "documentos"
+    },
+    "product.diagrams": {
+      "deliverable": true,
+      "label": "Diagramas generados",
+      "unitLabel": "diagramas"
+    },
+    "product.architectureDecisions": {
+      "deliverable": true,
+      "label": "Decisiones de arquitectura",
+      "unitLabel": "decisiones"
+    }
+  },
+  "agent": {
+    "resumable": true
+  },
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "scenario": {
+        "enum": ["A", "B", "C"]
+      },
+      "metrics": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "integer",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}

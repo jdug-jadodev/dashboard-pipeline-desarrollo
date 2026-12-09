@@ -1,0 +1,53 @@
+{
+  "$schema": "../../../contracts/output/schema/base-output-contract.schema.json",
+  "contractVersion": "0.2.0",
+  "capabilityId": "builder",
+  "live": {
+    "count": "writes",
+    "label": "Archivos generados (en vivo)",
+    "unitLabel": "archivos"
+  },
+  "validator": "output-validator.mjs",
+  "primaryMetric": "product.generatedFiles",
+  "metrics": {
+    "product.generatedFiles": {
+      "deliverable": true,
+      "label": "Archivos generados",
+      "unitLabel": "archivos"
+    },
+    "product.generatedModules": {
+      "deliverable": true,
+      "label": "Módulos generados",
+      "unitLabel": "módulos"
+    },
+    "product.acceptanceCriteriaTotal": {
+      "label": "Criterios de aceptación",
+      "unitLabel": "criterios"
+    },
+    "product.acceptanceCriteriaMet": {
+      "label": "Criterios de aceptación cumplidos",
+      "unitLabel": "criterios"
+    },
+    "product.acceptanceCriteriaMetPercent": {
+      "label": "Cumplimiento de criterios de aceptación",
+      "unitLabel": "%",
+      "kind": "percent"
+    }
+  },
+  "agent": {
+    "resumable": true
+  },
+  "dataSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "metrics": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "number",
+          "minimum": 0
+        }
+      }
+    }
+  }
+}
