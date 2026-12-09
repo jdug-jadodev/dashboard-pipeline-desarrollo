@@ -24,7 +24,7 @@ function pedir(puerto, ruta, body) {
 
 const esperar = (ms) => new Promise((ok) => setTimeout(ok, ms));
 const negado = (o) => o.permissionDecision === 'deny';
-const tarea = (runId, fase, agente) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X` } });
+const tarea = (runId, fase, agente) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', model: 'claude-sonnet-5', reasoning_effort: 'medium', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X` } });
 
 function preparar(t) {
   const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: CONFIG });

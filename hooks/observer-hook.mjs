@@ -11,7 +11,7 @@ import { consolidar, leerRegistro } from '../lib/pruebas-manuales.mjs';
 import { consumoDe } from '../lib/consumo.mjs';
 import { leerControl, marcarEntregadas, pendientes, instruccionesConEstado } from '../lib/control.mjs';
 import {
-  RE_MARCADOR, activa, aprobar, cargarActual, cerrarFase, cerrarSinEscritura, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
+  RE_MARCADOR, activa, aprobar, faltaModelo, cargarActual, cerrarFase, cerrarSinEscritura, comentarioDe, esAfirmativo, esNegativo, faseRetomable, generalDe, guardar,
   iniciarFase, marcador, nombreTraza, permisoComando, permisoEdicion, puedeIniciar, rechazarPlan, retomarFase, rutaTraza, sesionesDe, siguiente, sumarSesion,
 } from '../lib/estado.mjs';
 import { leerSesion, normalizar, publicar, registrarCorrida } from '../lib/eventos.mjs';
@@ -326,7 +326,15 @@ function preToolUse(p, ctx) {
       ctx.extra.motivo = r.motivo;
       return negar('preToolUse', `${r.motivo}. ${siguiente(estado)}`);
     }
+    const sinModelo = faltaModelo(estado, faseId, herramienta, args);
+    if (sinModelo) {
+      guardar(estado);
+      ctx.extra.decision = 'deny';
+      ctx.extra.motivo = 'faltan model/reasoning_effort';
+      return negar('preToolUse', sinModelo);
+    }
     iniciarFase(estado, faseId, agente);
+    Object.assign(estado.fases[faseId], { modeloPedido: args.model ?? null, effortPedido: args.reasoning_effort ?? null });
     if (ctx.sesion && !ctx.padre) sumarSesion(estado, ctx.sesion);
     if (estado.fases[faseId].sinShell && ['F5', 'F6'].includes(faseId)) {
       try {

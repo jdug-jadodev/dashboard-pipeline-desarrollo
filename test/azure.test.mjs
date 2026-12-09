@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ErrorAzure, crearPr, htmlATexto, leerItem, markdownItem, parsearRemoto, probar, ramas } from '../lib/azure.mjs';
-import { diff } from '../lib/git.mjs';
+import { commitYPush, diff } from '../lib/git.mjs';
 import { bloqueoPr, crearPrCorrida, entregarCorrida, entregarTodo, prepararPr } from '../lib/pr.mjs';
 import { diffRepos, esMultiRepo, nombreRepo, sumarRepos } from '../lib/repos.mjs';
 import { planVerificacion } from '../lib/verificar.mjs';
@@ -322,4 +322,23 @@ test('F8: hallazgos tipo Sonar; el motivo del fallo dice dónde, por qué y cóm
   assert.equal(r.resultado, 'fallo');
   assert.match(r.motivo, /1 hallazgo\(s\) para corregir/);
   assert.match(r.motivo, /src\/H\.java:42 \[webflux-block\] \.block\(\) en el handler → encadenar con flatMap/);
+});
+
+test('commit con un borrado que ya estaba en stage: no aborta el add y entra en el commit', async (t) => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-git-'));
+  t.after(() => fs.rmSync(d, { recursive: true, force: true }));
+  const g = (...a) => spawnSync('git', ['-C', d, ...a], { encoding: 'utf8' });
+  g('init', '-q', '-b', 'feature/x');
+  g('config', 'user.email', 'a@b.c');
+  g('config', 'user.name', 't');
+  for (const n of ['a.md', 'b.csv', 'c.java']) fs.writeFileSync(path.join(d, n), n);
+  g('add', '-A');
+  g('commit', '-qm', 'base');
+  g('rm', '-q', 'a.md');
+  fs.rmSync(path.join(d, 'b.csv'));
+  fs.writeFileSync(path.join(d, 'c.java'), 'cambio');
+  fs.writeFileSync(path.join(d, 'd.java'), 'nuevo');
+  await commitYPush(d, { rama: 'feature/x', archivos: ['a.md', 'b.csv', 'c.java', 'd.java'], mensaje: 'm', subir: false });
+  assert.equal(g('show', '--name-status', '--format=', 'HEAD').stdout.trim().split(/\r?\n/).join(' '), 'D\ta.md D\tb.csv M\tc.java A\td.java');
+  assert.equal(g('status', '--porcelain').stdout, '');
 });

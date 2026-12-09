@@ -106,6 +106,27 @@ si el criterio se cumple. Base para la aceptación manual (r5), que sigue siendo
 ### Pendiente
 - VS Code / IntelliJ: el registro anterior solo existe en Copilot CLI. En VS Code leer tokens de OTel (`gen_ai.usage.*` en `POST /v1/traces`); IntelliJ por confirmar.
 - Comparativo de valor: corrida con pipeline vs. el mismo requerimiento a mano en un solo chat (tokens, tiempo, reintentos, defectos detectados antes del PR).
+## 1b. Modelo y esfuerzo de razonamiento por fase ✅ hecho
+
+- Problema: los subagentes heredaban el modelo del chat (Opus · high, ≈15 créditos por llamada). La corrida `20261203-132115-104c` gastó 1456 créditos: el orquestador 331, F5 466 y F6 306.
+- Recomendado por defecto (`RECOMENDADO` en `lib/config.mjs`):
+
+| Fase | Modelo | Esfuerzo |
+|---|---|---|
+| plan | claude-sonnet-5 | medium |
+| seguridad-plan | claude-sonnet-5 | low |
+| implementar | claude-sonnet-5 | medium |
+| pruebas | claude-sonnet-5 | low |
+| sast | claude-sonnet-5 | medium |
+| revision | claude-sonnet-5 | medium |
+| pruebas-manuales | claude-haiku-5.5 | low |
+
+- En el `.yml`: `modelo-<fase>` y `effort-<fase>`, o `modelo` y `effort` para todas. `sesion` hereda el del chat. `modelo-escritura` sigue valiendo para implementar y pruebas.
+- Desde el chat: el orquestador ejecuta `pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort nivel]`. Actualiza el `.yml` y la corrida activa. Sin argumentos, muestra la tabla.
+- "Siguiente" le pide al orquestador pasar `model` y `reasoning_effort`. En Copilot CLI (`task`), el hook niega hasta 2 veces una delegación sin ellos.
+- Pestaña Consumo: columna con el modelo · esfuerzo real de cada fase (`usage_record`) y lo configurado, si difiere.
+- El modelo del orquestador es el del chat (`/model`). Para coordinar basta con Sonnet · medium.
+
 ## 2. Avisos con sonido 🟡 parcial
 - ✅ El dashboard suena (Web Audio, sin archivos) cuando la corrida necesita tu decisión, retiene al agente, se detiene o se cierra. Se apaga o enciende con 🔔/🔕 y la preferencia queda en el navegador.
 - Pendiente: un sonido distinto por transición (siguiente agente / éxito / fallo), notificación del sistema con el dashboard cerrado y la clave `sonido: si | no` en la config.

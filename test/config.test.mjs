@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases } from '../lib/config.mjs';
+import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases, modeloDeFase, fijarClaves } from '../lib/config.mjs';
 import { proyectoTemporal } from './util.mjs';
 
 test('parsear acepta comentarios, reporta claves desconocidas y tolera las obsoletas', () => {
@@ -107,4 +107,32 @@ test('con archivo: prefijos de origen, colisiones y agentes faltantes', (t) => {
   assert.ok(r.errores.some((e) => e.includes('noexiste')));
   assert.ok(r.avisos.some((a) => /"arquitectura".*ya no se usa/.test(a)));
   assert.ok(f.F7.omitida, 'argos no instalado: se omite con aviso');
+});
+
+test('modelo y esfuerzo por fase: fase > modelo-escritura > general > recomendado; "sesion" hereda; valida effort', () => {
+  const v = parsear('modelo: gpt-6-luna\neffort: low\nmodelo-escritura: claude-sonnet-5.5\nmodelo-revision: claude-opus-5.5\neffort-revision: high\neffort-pruebas: sesion\n').valores;
+  assert.deepEqual(modeloDeFase(v, 'revision'), { modelo: 'claude-opus-5.5', effort: 'high', fuenteModelo: 'fase', fuenteEffort: 'fase' });
+  assert.equal(modeloDeFase(v, 'implementar').modelo, 'claude-sonnet-5.5');
+  assert.equal(modeloDeFase(v, 'plan').modelo, 'gpt-6-luna');
+  assert.equal(modeloDeFase(v, 'pruebas').effort, '');
+  assert.deepEqual(modeloDeFase({}, 'plan'), { modelo: 'claude-sonnet-5', effort: 'medium', fuenteModelo: 'recomendado', fuenteEffort: 'recomendado' });
+  assert.deepEqual(parsear('effort-plan: medio\n').errores, []);
+});
+
+test('effort inválido es error y fijarClaves cambia, agrega y borra sin tocar el resto', (t) => {
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: 'plan: builder # el plan\nimplementar: builder\neffort-plan: medio\n' });
+  t.after(p.limpiar);
+  process.env.COPILOT_HOME = p.home;
+  assert.ok(resolver(p.proyecto).errores.some((e) => /effort-plan/.test(e)));
+  const archivo = path.join(p.proyecto, '.pipeline-de-desarrollo.yml');
+  fijarClaves(archivo, { 'effort-plan': 'high', 'modelo-implementar': 'claude-opus-5.5', modelo: null });
+  const texto = fs.readFileSync(archivo, 'utf8');
+  assert.match(texto, /^plan: builder # el plan$/m);
+  assert.match(texto, /^effort-plan:\s+high$/m);
+  assert.match(texto, /^modelo-implementar:\s+claude-opus-5\.5$/m);
+  const f = Object.fromEntries(resolver(p.proyecto).fases.map((x) => [x.id, x]));
+  assert.equal(f.F3.effort, 'high');
+  assert.equal(f.F5.modelo, 'claude-opus-5.5');
+  fijarClaves(archivo, { 'effort-plan': null });
+  assert.doesNotMatch(fs.readFileSync(archivo, 'utf8'), /effort-plan/);
 });

@@ -81,7 +81,9 @@ Las fases que no se pidieron o que el pipeline marque como omitidas no se ejecut
 
 Si el agente de Implementación o Pruebas no tiene terminal (pasa con agentes `tools: [Bash]` en Windows), el pipeline compila y ejecuta las pruebas. Cuando "Siguiente" te pida ejecutar `{{PDD}} verificar`, hazlo con una espera larga y sigue lo que responda.
 
-Si "Siguiente" te pide pasar un modelo (`model`) al delegar, pásalo en la herramienta de subagentes: hay agentes que con ciertos modelos quedan sin herramientas de escritura. Si el pipeline dice que el agente terminó **sin herramientas de escritura**, no es un fallo del código: vuelve a delegar la misma fase como te indique y nunca escribas tú los archivos.
+Al delegar, pasa en la herramienta de subagentes el `model` y el `reasoning_effort` que indique "Siguiente", tal cual: cada fase tiene uno configurado para ahorrar créditos, y hay agentes que con ciertos modelos quedan sin herramientas de escritura. Si tu herramienta no acepta alguno, omítelo.
+
+Si el usuario pide en el chat cambiar el modelo o el razonamiento ("usa opus en implementación", "baja el esfuerzo de las pruebas", "todo en sonnet", "vuelve a lo recomendado"), ejecuta `pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort none|low|medium|high|xhigh|max|sesion|recomendado]` (fases: plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; `sesion` hereda el del chat) y muéstrale la tabla que imprime. `pdd modelo` sin argumentos la muestra. Tu propio modelo no lo cambia el pipeline: es el del chat (/model). Si el pipeline dice que el agente terminó **sin herramientas de escritura**, no es un fallo del código: vuelve a delegar la misma fase como te indique y nunca escribas tú los archivos.
 
 ## Reglas
 

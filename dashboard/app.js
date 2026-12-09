@@ -282,6 +282,14 @@ function paneConv(d) {
     <div class="chat">${conversacionHtml(c.items)}</div>`;
 }
 
+// Modelo real de cada llamada (session.usage_record) y, si difiere, lo configurado para la fase.
+function modelosUsados(a, f) {
+  const usados = Object.entries(a.modelos ?? {}).sort((x, y) => y[1] - x[1]).map(([m, n]) => `${esc(m)}${Object.keys(a.modelos).length > 1 ? ` (${n})` : ''}`);
+  const conf = f && (f.modelo || f.effort) ? [f.modelo, f.effort].filter(Boolean).join(' · ') : '';
+  const distinto = conf && !Object.keys(a.modelos ?? {}).some((m) => m === conf || (!f.effort && m.startsWith(f.modelo)));
+  return `${usados.join('<br>') || '—'}${distinto ? `<br><span class="sutil" title="configurado en .pipeline-de-desarrollo.yml">config: ${esc(conf)}</span>` : ''}`;
+}
+
 function paneConsumo(d) {
   const c = d.consumo;
   if (!c) return nada('El consumo se lee del registro de Copilot CLI (~/.copilot/session-state). Esta corrida no tiene ese registro (p. ej. chat de VS Code o IntelliJ).');
@@ -298,16 +306,16 @@ function paneConsumo(d) {
   const agentes = t.creditos - c.orquestador.creditos - c.otros.creditos;
   html += `<h5>Orquestador vs agentes de fase</h5><div class="reparto"><i style="width:${pct(c.orquestador.creditos)}%;background:#a78bfa" title="orquestador"></i><i style="width:${pct(agentes)}%;background:#38bdf8" title="agentes"></i>${c.otros.creditos ? `<i style="width:${pct(c.otros.creditos)}%;background:#64748b" title="otros"></i>` : ''}</div>`;
   html += `<div class="sutil">🟣 orquestador ${cred(c.orquestador.creditos)} (${pct(c.orquestador.creditos)}%) · 🔵 agentes ${cred(agentes)} (${pct(agentes)}%)${c.otros.creditos ? ` · ⚪ otros subagentes ${cred(c.otros.creditos)}` : ''} · modelo ${esc(c.modelos.join(', '))}</div>`;
-  html += '<h5>Por fase</h5><table class="dt"><tr><th>Fase</th><th>Agente</th><th>Intento</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>Créditos</th><th>% total</th><th>Duración</th></tr>';
-  html += `<tr><td>—</td><td>orquestador</td><td></td><td>${c.orquestador.llamadas}</td><td>${tok(c.orquestador.entrada)}</td><td>${tok(c.orquestador.cache)}</td><td>${tok(c.orquestador.salida)}</td><td><b>${cred(c.orquestador.creditos)}</b></td><td>${pct(c.orquestador.creditos)}%</td><td></td></tr>`;
+  html += '<h5>Por fase</h5><table class="dt"><tr><th>Fase</th><th>Agente</th><th>Modelo · esfuerzo</th><th>Intento</th><th>Llamadas</th><th>Entrada</th><th>Caché</th><th>Salida</th><th>Créditos</th><th>% total</th><th>Duración</th></tr>';
+  html += `<tr><td>—</td><td>orquestador</td><td>${modelosUsados(c.orquestador)}</td><td></td><td>${c.orquestador.llamadas}</td><td>${tok(c.orquestador.entrada)}</td><td>${tok(c.orquestador.cache)}</td><td>${tok(c.orquestador.salida)}</td><td><b>${cred(c.orquestador.creditos)}</b></td><td>${pct(c.orquestador.creditos)}%</td><td></td></tr>`;
   for (const [id] of FASES) {
     const f = c.fases[id];
     if (!f) continue;
     for (const i of f.intentos) {
-      html += `<tr${i.intento > 1 ? ' class="reint"' : ''}><td>${id}</td><td>${esc(i.agente)}</td><td>${i.intento > 1 ? `↺ ${i.intento}` : i.intento}</td><td>${i.llamadas}</td><td>${tok(i.entrada)}</td><td>${tok(i.cache)}</td><td>${tok(i.salida)}</td><td><b>${cred(i.creditos)}</b></td><td>${pct(i.creditos)}%</td><td>${i.duracionMs != null ? `${Math.round(i.duracionMs / 1000)} s` : 'en curso'}</td></tr>`;
+      html += `<tr${i.intento > 1 ? ' class="reint"' : ''}><td>${id}</td><td>${esc(i.agente)}</td><td>${modelosUsados(i, d.estado?.fases?.[id])}</td><td>${i.intento > 1 ? `↺ ${i.intento}` : i.intento}</td><td>${i.llamadas}</td><td>${tok(i.entrada)}</td><td>${tok(i.cache)}</td><td>${tok(i.salida)}</td><td><b>${cred(i.creditos)}</b></td><td>${pct(i.creditos)}%</td><td>${i.duracionMs != null ? `${Math.round(i.duracionMs / 1000)} s` : 'en curso'}</td></tr>`;
     }
   }
-  html += `<tr class="tot"><td colspan="3">Total</td><td>${t.llamadas}</td><td>${tok(t.entrada)}</td><td>${tok(t.cache)}</td><td>${tok(t.salida)}</td><td><b>${cred(t.creditos)}</b></td><td>100%</td><td></td></tr></table>`;
+  html += `<tr class="tot"><td colspan="4">Total</td><td>${t.llamadas}</td><td>${tok(t.entrada)}</td><td>${tok(t.cache)}</td><td>${tok(t.salida)}</td><td><b>${cred(t.creditos)}</b></td><td>100%</td><td></td></tr></table>`;
   html += `<div class="sutil" style="margin-top:8px">Fuente: registro de sesión de Copilot CLI (session.usage_record). Los créditos son las unidades de IA (AIU) que reporta Copilot por llamada.</div>`;
   return html;
 }

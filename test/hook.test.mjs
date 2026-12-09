@@ -27,7 +27,7 @@ function hook(p, evento, payload) {
 }
 
 const estado = (p, runId) => JSON.parse(fs.readFileSync(path.join(p.proyecto, '.pipeline-de-desarrollo', 'runs', runId, 'estado.json'), 'utf8'));
-const tarea = (runId, fase, agente, extra = {}) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X`, ...extra } });
+const tarea = (runId, fase, agente, extra = {}) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', model: 'claude-sonnet-5', reasoning_effort: 'medium', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X`, ...extra } });
 const negado = (o) => o.permissionDecision === 'deny';
 
 test('sin configuración propone y no crea corrida; con --guardar-config la crea y la excluye de git', (t) => {
@@ -281,7 +281,7 @@ test('iniciar --fases pruebas: solo corre lo pedido y valida dependencias', (t) 
 });
 
 test('agente sin herramientas de escritura (Write/Edit con modelo GPT): no es fallo del código, pide un modelo Claude y no gasta reintentos', (t) => {
-  const p = proyectoTemporal({ claude: [['builder.md', 'builder', '[Read, Grep, Write, Edit]'], 'ranger'], config: 'autonomia: autonomo\nimplementar: builder\npruebas: ranger\n' });
+  const p = proyectoTemporal({ claude: [['builder.md', 'builder', '[Read, Grep, Write, Edit]'], 'ranger'], config: 'autonomia: autonomo\nimplementar: builder\npruebas: ranger\nmodelo-implementar: sesion\n' });
   t.after(p.limpiar);
   const ini = pdd(p, 'iniciar', '--titulo', 'HU-6', '--fases', 'implementar');
   assert.equal(ini.codigo, 0, ini.salida);
@@ -308,4 +308,31 @@ test('agente sin herramientas de escritura (Write/Edit con modelo GPT): no es fa
   e = estado(p, runId);
   assert.equal(e.estado, 'detenida');
   assert.match(e.motivo, /no recibió herramientas de escritura/);
+});
+
+test('modelo por fase: Siguiente pide model y reasoning_effort, el hook los exige en task (máx. 2) y pdd modelo cambia la corrida', (t) => {
+  const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: 'autonomia: autonomo\nplan: builder\nimplementar: builder\npruebas: ranger\neffort-plan: high\n' });
+  t.after(p.limpiar);
+  const ini = pdd(p, 'iniciar', '--titulo', 'HU-M', '--fases', 'plan,implementar');
+  assert.equal(ini.codigo, 0, ini.salida);
+  assert.match(ini.salida, /Siguiente: delega F3[\s\S]*model "claude-sonnet-5" y reasoning_effort "high"/);
+  const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
+  const sinModelo = tarea(runId, 'F3', 'builder', { model: undefined, reasoning_effort: undefined });
+  const r1 = hook(p, 'preToolUse', sinModelo);
+  assert.ok(negado(r1));
+  assert.match(JSON.stringify(r1), /model \\"claude-sonnet-5\\" y reasoning_effort \\"high\\"/);
+  assert.equal(estado(p, runId).fases.F3.estado, 'pendiente');
+  assert.ok(negado(hook(p, 'preToolUse', sinModelo)));
+  assert.deepEqual(hook(p, 'preToolUse', sinModelo), {}, 'al tercer intento no traba al orquestador');
+
+  const m = pdd(p, 'modelo', 'implementar', 'claude-opus-5.5', '--effort', 'low');
+  assert.equal(m.codigo, 0, m.salida);
+  assert.match(m.salida, /F5 Implementación\s+builder\s+claude-opus-5\.5 · low/);
+  let e = estado(p, runId);
+  assert.equal(e.fases.F5.modelo, 'claude-opus-5.5');
+  assert.equal(e.fases.F5.effort, 'low');
+  assert.equal(pdd(p, 'modelo', 'todas', 'recomendado', '--effort', 'recomendado').codigo, 0);
+  e = estado(p, runId);
+  assert.deepEqual([e.fases.F3.effort, e.fases.F5.modelo, e.fases.F5.effort], ['medium', 'claude-sonnet-5', 'medium']);
+  assert.equal(pdd(p, 'modelo', 'plan', '--effort', 'altisimo').codigo, 1);
 });

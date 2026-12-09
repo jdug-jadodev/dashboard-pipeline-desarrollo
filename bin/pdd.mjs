@@ -6,9 +6,9 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
-import { NOMBRE_CONFIG, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
-import { FASES } from '../lib/fases.mjs';
-import { activa, agregarFases, ajustar, aprobar, sumarSesion, TEXTO_ENTREGA, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
+import { EFFORTS, NOMBRE_CONFIG, fijarClaves, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
+import { FASES, faseDePedido } from '../lib/fases.mjs';
+import { activa, agregarFases, ajustar, aplicarModelos, aprobar, sumarSesion, TEXTO_ENTREGA, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { planVerificacion, verificarRepos } from '../lib/verificar.mjs';
 import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
@@ -67,8 +67,61 @@ function abrirNavegador(u) {
   } catch { /* sin navegador */ }
 }
 
+const textoModelo = (f) => `${f.modelo || 'modelo de la sesión'} · ${f.effort || 'esfuerzo de la sesión'}`;
+
 function tablaFases(cfg) {
-  return cfg.fases.filter((f) => !f.noPedida).map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${f.omitida ? `(omitida: ${f.motivo})` : `${f.agente}${f.origen ? ` [${f.origen}]` : ''}`}`).join('\n');
+  return cfg.fases.filter((f) => !f.noPedida).map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${f.omitida ? `(omitida: ${f.motivo})` : `${f.agente}${f.origen ? ` [${f.origen}]` : ''} · ${textoModelo(f)}`}`).join('\n');
+}
+
+const FUENTES = { fase: 'fijado para la fase', general: 'modelo/effort general', 'modelo-escritura': 'modelo-escritura', recomendado: 'recomendado', sesion: 'hereda la sesión' };
+
+// pdd modelo [<fase|todas> [<modelo|sesion|recomendado>] [--effort <nivel>]]: lo usa el orquestador cuando el usuario lo pide en el chat.
+function modeloCmd(o) {
+  const proyecto = raizProyecto(o.proyecto || process.cwd());
+  const [, quien, valor] = o._;
+  const effort = typeof o.effort === 'string' ? o.effort.toLowerCase() : null;
+  if (quien) {
+    const archivo = path.join(proyecto, NOMBRE_CONFIG);
+    const todas = /^(todas|todo|all)$/i.test(quien);
+    const f = todas ? null : faseDePedido(quien);
+    const uso = `Uso: pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort ${EFFORTS.join('|')}|sesion|recomendado]\n  fases: ${FASES.map((x) => x.clave).join(', ')}`;
+    if (!fs.existsSync(archivo)) { console.log(`No hay ${NOMBRE_CONFIG} en ${proyecto}: ejecuta pdd iniciar primero.`); process.exitCode = 1; return; }
+    if ((!todas && !f) || (!valor && !effort)) { console.log(`${!todas && !f ? `No conozco la fase "${quien}".\n` : ''}${uso}`); process.exitCode = 1; return; }
+    const v = (x) => (/^recomendado$/i.test(x) ? null : x);
+    const cambios = {};
+    const claves = todas ? FASES.map((x) => x.clave) : [f.clave];
+    if (valor) {
+      if (todas) { cambios.modelo = v(valor); cambios['modelo-escritura'] = null; }
+      for (const k of claves) cambios[`modelo-${k}`] = todas ? null : v(valor);
+    }
+    if (effort) {
+      if (todas) cambios.effort = v(effort);
+      for (const k of claves) cambios[`effort-${k}`] = todas ? null : v(effort);
+    }
+    const previo = fs.readFileSync(archivo, 'utf8');
+    fijarClaves(archivo, cambios);
+    const errores = resolver(proyecto).errores.filter((x) => /modelo|effort/.test(x));
+    if (errores.length) {
+      fs.writeFileSync(archivo, previo);
+      console.log(`No cambié nada:\n- ${errores.join('\n- ')}`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+  const cfg = resolver(proyecto);
+  const e = cargarActual(proyecto);
+  let enCorrida = [];
+  if (quien && activa(e)) {
+    enCorrida = aplicarModelos(e, cfg.fases);
+    guardar(e);
+  }
+  const filas = cfg.fases.filter((f) => !f.omitida).map((f) => `  ${f.id} ${f.nombre.padEnd(20)} ${(f.agente ?? '').padEnd(16)} ${textoModelo(f).padEnd(40)} (${FUENTES[f.fuenteModelo] ?? f.fuenteModelo})`);
+  console.log([
+    quien ? `✓ ${NOMBRE_CONFIG} actualizado.${enCorrida.length ? ` La corrida ${e.runId} usa el cambio desde la próxima delegación (${enCorrida.join(', ')}).` : ''}` : 'Modelo y esfuerzo por fase:',
+    ...filas,
+    '  Orquestador: usa el modelo del chat (/model). Solo coordina: con claude-sonnet-5 y esfuerzo medium alcanza.',
+    quien ? '' : '  Cambiar: pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort low|medium|high|sesion|recomendado]',
+  ].filter(Boolean).join('\n'));
 }
 
 async function iniciar(o) {
@@ -991,6 +1044,7 @@ const AYUDA = `pdd <comando>
   agregar --fases <claves> [--corrida <id>]   suma fases a la corrida (p. ej. pruebas-manuales) sin perder lo hecho
   ajustar --pedido "..." [--replanear]        cambio pedido sobre lo ya hecho: repite implementación (o plan) y lo que sigue, en la misma corrida
   unir --item <n> | --corridas <ids> [--en <id>]   une en una sola corrida (la actual por defecto) las corridas del mismo requerimiento
+  modelo [<fase|todas> <modelo|sesion|recomendado>] [--effort <nivel>]   ve o cambia el modelo y el esfuerzo de razonamiento de cada fase (ahorro de créditos)
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate
@@ -1011,7 +1065,7 @@ const AYUDA = `pdd <comando>
   instalar [--completo]    hooks, agentes y MCP pdd-pruebas en ~/.copilot y VS Code (--completo registra también lecturas; más lento)
   desinstalar              quita hooks, agentes y MCP`;
 
-const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, entrega: entregaCmd, entregar: entregarCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
+const COMANDOS = { iniciar, agregar: agregarCmd, ajustar: ajustarCmd, unir: unirCmd, estado: estadoCmd, modelo: modeloCmd, aprobar: aprobarCmd, escritura: escrituraCmd, verificar: verificarCmd, consumo: consumoCmd, pr: prCmd, entrega: entregaCmd, entregar: entregarCmd, cerrar: cerrarCmd, abrir: abrirCmd, detectar: detectarCmd, azure: azureCmd, item: itemCmd, pruebas: pruebasCmd, navegador: navegadorCmd, instalar, desinstalar, servidor: servidorCmd };
 
 const o = opciones(process.argv.slice(2));
 const cmd = COMANDOS[o._[0]];
