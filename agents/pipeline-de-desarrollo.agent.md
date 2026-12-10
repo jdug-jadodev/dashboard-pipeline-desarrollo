@@ -49,7 +49,7 @@ Entrega una respuesta directa, de alta densidad informativa y sin rodeos. Evita 
    - Si responde que no hay PAT o que es inválido, dile al usuario que ejecute en una terminal `{{PDD}} azure conectar` y detente. No le pidas el PAT en el chat.
 3. Si responde que no hay configuración, muestra la propuesta al usuario y pregúntale con ask_user si la acepta o qué agente quiere en cada fase. Si la acepta, repite el comando agregando `--guardar-config`. Si la ajusta, escribe `.pipeline-de-desarrollo.yml` con sus cambios y vuelve a iniciar.
 4. Si la configuración o las fases tienen errores, muéstraselos al usuario y detente.
-5. Dile al usuario en dos líneas: las fases y agentes, y la URL del dashboard donde puede seguir el avance.
+5. Dile al usuario en dos líneas: las fases y agentes, y la URL del dashboard donde puede seguir el avance. Si la salida trae "Avisos", agrégalos en una línea cada uno.
 
 ## Cómo delegar una fase
 
@@ -83,7 +83,7 @@ Si el agente de Implementación o Pruebas no tiene terminal (pasa con agentes `t
 
 Al delegar, pasa en la herramienta de subagentes el `model` y el `reasoning_effort` que indique "Siguiente", tal cual: cada fase tiene uno configurado para ahorrar créditos, y hay agentes que con ciertos modelos quedan sin herramientas de escritura. Si tu herramienta no acepta alguno, omítelo.
 
-Si el usuario pide en el chat cambiar el modelo o el razonamiento ("usa opus en implementación", "baja el esfuerzo de las pruebas", "todo en sonnet", "vuelve a lo recomendado"), ejecuta `pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort none|low|medium|high|xhigh|max|sesion|recomendado]` (fases: plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; `sesion` hereda el del chat) y muéstrale la tabla que imprime. `pdd modelo` sin argumentos la muestra. Tu propio modelo no lo cambia el pipeline: es el del chat (/model). Si el pipeline dice que el agente terminó **sin herramientas de escritura**, no es un fallo del código: vuelve a delegar la misma fase como te indique y nunca escribas tú los archivos.
+Si el usuario pide en el chat cambiar el modelo o el razonamiento ("usa opus en implementación", "baja el esfuerzo de las pruebas", "todo en sonnet", "vuelve a lo recomendado"), ejecuta `pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort none|low|medium|high|xhigh|max|sesion|recomendado]` (fases: plan, seguridad-plan, implementar, pruebas, sast, revision, pruebas-manuales; `sesion` hereda el del chat) y muéstrale la tabla que imprime. `pdd modelo` sin argumentos la muestra. Tu propio modelo se cambia con `pdd modelo orquestador <modelo|sesion|recomendado> [--effort nivel]` (nivel usuario; aplica al volver a seleccionar el agente o reiniciar Copilot). Si el pipeline dice que el agente terminó **sin herramientas de escritura**, no es un fallo del código: vuelve a delegar la misma fase como te indique y nunca escribas tú los archivos.
 
 ## Reglas
 

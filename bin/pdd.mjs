@@ -5,12 +5,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
-import { PUERTO, RAIZ, archivoEstado, dirCorrida, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
-import { EFFORTS, NOMBRE_CONFIG, fijarClaves, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
+import { PUERTO, RAIZ, archivoEstado, dirCorrida, dirDatos, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
+import { EFFORTS, NOMBRE_CONFIG, conModeloOrquestador, fijarClaves, fijarModeloOrquestador, modeloOrquestador, resolver, seleccionarFases, serializar, detectarAgentes } from '../lib/config.mjs';
 import { FASES, faseDePedido } from '../lib/fases.mjs';
 import { activa, agregarFases, ajustar, aplicarModelos, aprobar, sumarSesion, TEXTO_ENTREGA, unirCorridas, cargarActual, crearCorrida, excluirDeGit, guardar, marcador, nombreTraza, registrarVerificacion, rutaTraza, siguiente } from '../lib/estado.mjs';
 import { planVerificacion, verificarRepos } from '../lib/verificar.mjs';
-import { consumoDe, formatoTokens } from '../lib/consumo.mjs';
+import { consumoDe, contextoSesion, formatoTokens } from '../lib/consumo.mjs';
 import { arrancarServidor, enviar, leerSesion, publicar, registrarCorrida, ultimoPrompt } from '../lib/eventos.mjs';
 import { conexion, guardarPat, leerItem, markdownItem, olvidarPat, organizacionesConectadas, parsearRemoto, probar } from '../lib/azure.mjs';
 import { remoto } from '../lib/git.mjs';
@@ -22,6 +22,7 @@ import { ARCHIVOS as ARCHIVOS_PRUEBAS, crearPlantillas, fijarDatosPrueba, fijarE
 const EVENTOS = ['sessionStart', 'sessionEnd', 'userPromptSubmitted', 'preToolUse', 'postToolUse', 'postToolUseFailure', 'subagentStart', 'subagentStop', 'errorOccurred'];
 const EVENTOS_HERRAMIENTA = new Set(['preToolUse', 'postToolUse', 'postToolUseFailure']);
 const ARCHIVO_HOOK = 'pipeline-de-desarrollo.json';
+const CONTEXTO_GRANDE = 80000;
 
 function opciones(argv) {
   const o = { _: [] };
@@ -77,10 +78,31 @@ function tablaFases(cfg) {
 const FUENTES = { fase: 'fijado para la fase', general: 'modelo/effort general', 'modelo-escritura': 'modelo-escritura', recomendado: 'recomendado', sesion: 'hereda la sesión' };
 
 // pdd modelo [<fase|todas> [<modelo|sesion|recomendado>] [--effort <nivel>]]: lo usa el orquestador cuando el usuario lo pide en el chat.
+function textoOrquestador() {
+  const m = modeloOrquestador(dirDatos());
+  return `  Orquestador: ${textoModelo(m)} (${m.fuente === 'recomendado' ? 'recomendado' : 'fijado por ti'}; nivel usuario, aplica en todos los proyectos)`;
+}
+
+// pdd modelo orquestador <modelo|sesion|recomendado> [--effort x]: reescribe el frontmatter del agente instalado.
+function modeloOrquestadorCmd(valor, effort) {
+  if (!valor && !effort) { console.log(`Uso: pdd modelo orquestador <modelo|sesion|recomendado> [--effort ${EFFORTS.join('|')}|sesion|recomendado]`); process.exitCode = 1; return; }
+  const v = (x) => (x == null ? undefined : /^recomendado$/i.test(x) ? null : x);
+  try {
+    fijarModeloOrquestador(dirDatos(), { modelo: v(valor), effort: v(effort) });
+  } catch (err) { console.log(`No cambié nada: ${err.message}`); process.exitCode = 1; return; }
+  const escritos = escribirAgentesPdd(path.join(copilotHome(), 'agents'), ['pipeline-de-desarrollo.agent.md']);
+  console.log([
+    `✓ Orquestador actualizado${escritos.length ? ` en ${escritos[0]}` : ''}.`,
+    textoOrquestador(),
+    '  Se aplica al volver a seleccionar el agente (/agent pipeline-de-desarrollo) o al reiniciar Copilot; la conversación actual sigue con el modelo que tenía.',
+  ].join('\n'));
+}
+
 function modeloCmd(o) {
   const proyecto = raizProyecto(o.proyecto || process.cwd());
   const [, quien, valor] = o._;
   const effort = typeof o.effort === 'string' ? o.effort.toLowerCase() : null;
+  if (/^(orquestador|orchestrator)$/i.test(quien ?? '')) return modeloOrquestadorCmd(valor, effort);
   if (quien) {
     const archivo = path.join(proyecto, NOMBRE_CONFIG);
     const todas = /^(todas|todo|all)$/i.test(quien);
@@ -120,8 +142,8 @@ function modeloCmd(o) {
   console.log([
     quien ? `✓ ${NOMBRE_CONFIG} actualizado.${enCorrida.length ? ` La corrida ${e.runId} usa el cambio desde la próxima delegación (${enCorrida.join(', ')}).` : ''}` : 'Modelo y esfuerzo por fase:',
     ...filas,
-    '  Orquestador: usa el modelo del chat (/model). Solo coordina: con claude-sonnet-5 y esfuerzo medium alcanza.',
-    quien ? '' : '  Cambiar: pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort low|medium|high|sesion|recomendado]',
+    textoOrquestador(),
+    quien ? '' : '  Cambiar: pdd modelo <fase|todas|orquestador> <modelo|sesion|recomendado> [--effort low|medium|high|sesion|recomendado]',
   ].filter(Boolean).join('\n'));
 }
 
@@ -204,6 +226,8 @@ async function iniciar(o) {
   await servidorArriba();
   await enviar({ evento: 'corridaIniciada', t: estado.creada, sesion: sessionId, corrida: runId, proyecto });
   if (cfg.general.abrirDashboard && !o['sin-navegador']) abrirNavegador(url(runId));
+  const ctx = contextoSesion(sessionId);
+  if (ctx?.tokens > CONTEXTO_GRANDE) cfg.avisos.push(`Este chat ya carga unos ${formatoTokens(ctx.tokens)} tokens de contexto. El orquestador los relee en cada paso y, tras cada espera de más de 5 minutos (pruebas, aprobaciones), los vuelve a escribir en caché: es lo que más créditos gasta. Díselo al usuario: para la próxima corrida conviene un chat nuevo (/clear o /new) con solo el requerimiento.`);
   console.log([
     `Corrida ${runId} iniciada (${cfg.general.autonomia}, cobertura mínima ${cfg.general.coberturaMinima}%).`,
     `Dashboard: ${url(runId)}`,
@@ -460,7 +484,7 @@ async function verificarCmd(o) {
     console.log(`${faseId} está ${e.fases[faseId].estado}. ${siguiente(e)}`);
     return;
   }
-  const plan = planVerificacion(e, faseId);
+  const plan = planVerificacion(e, faseId, { completo: Boolean(o.completo) });
   if (!plan.length) {
     console.log(`No sé cómo ${faseId === 'F5' ? 'compilar' : 'ejecutar las pruebas de'} este proyecto. Agrega "${faseId === 'F5' ? 'compilar' : 'probar'}: <comando>" en ${NOMBRE_CONFIG} y vuelve a ejecutar pdd verificar.`);
     process.exitCode = 1;
@@ -521,27 +545,34 @@ function comandoHook(evento, matcher) {
   };
 }
 
+function escribirAgentesPdd(dirAgentes, solo = null) {
+  const pdd = path.join(RAIZ, 'bin', 'pdd.mjs');
+  fs.mkdirSync(dirAgentes, { recursive: true });
+  const escritos = [];
+  for (const a of fs.readdirSync(path.join(RAIZ, 'agents')).filter((x) => x.endsWith('.agent.md') && (!solo || solo.includes(x)))) {
+    let texto = fs.readFileSync(path.join(RAIZ, 'agents', a), 'utf8')
+      .replaceAll('{{PDD}}', `node "${pdd}"`)
+      .replaceAll('{{PUERTO}}', String(PUERTO));
+    if (a === 'pipeline-de-desarrollo.agent.md') texto = conModeloOrquestador(texto, modeloOrquestador(dirDatos()));
+    fs.writeFileSync(path.join(dirAgentes, a), texto);
+    escritos.push(path.join(dirAgentes, a));
+  }
+  return escritos;
+}
+
 async function instalar(o) {
-  const { MATCHER_GOBERNADAS } = await import(pathToFileURL(path.join(RAIZ, 'hooks', 'observer-hook.mjs')).href);
+  const { MATCHER_GOBERNADAS, MATCHER_POST } = await import(pathToFileURL(path.join(RAIZ, 'hooks', 'observer-hook.mjs')).href);
   const home = copilotHome();
   const dirHooks = path.join(home, 'hooks');
   const dirAgentes = path.join(home, 'agents');
   fs.mkdirSync(dirHooks, { recursive: true });
   fs.mkdirSync(dirAgentes, { recursive: true });
-  const matcher = (e) => (!o.completo && EVENTOS_HERRAMIENTA.has(e) ? MATCHER_GOBERNADAS : null);
+  const matcher = (e) => (o.completo || !EVENTOS_HERRAMIENTA.has(e) ? null : e === 'postToolUse' ? MATCHER_POST : MATCHER_GOBERNADAS);
   const hooks = Object.fromEntries(EVENTOS.map((e) => [e, [comandoHook(e, matcher(e))]]));
   fs.writeFileSync(path.join(dirHooks, ARCHIVO_HOOK), `${JSON.stringify({ version: 1, hooks }, null, 2)}\n`);
-  const pdd = path.join(RAIZ, 'bin', 'pdd.mjs');
-  const instalados = [];
-  for (const a of fs.readdirSync(path.join(RAIZ, 'agents')).filter((x) => x.endsWith('.agent.md'))) {
-    const texto = fs.readFileSync(path.join(RAIZ, 'agents', a), 'utf8')
-      .replaceAll('{{PDD}}', `node "${pdd}"`)
-      .replaceAll('{{PUERTO}}', String(PUERTO));
-    fs.writeFileSync(path.join(dirAgentes, a), texto);
-    instalados.push(a);
-  }
+  const instalados = escribirAgentesPdd(dirAgentes);
   const mcps = registrarMcp();
-  console.log(`Hooks: ${path.join(dirHooks, ARCHIVO_HOOK)}\nAgentes: ${instalados.map((a) => path.join(dirAgentes, a)).join(', ')}\nMCP ${MCP}: ${mcps.join(', ') || '(no registrado)'}\nReinicia Copilot CLI / recarga VS Code para que tome los cambios.`);
+  console.log(`Hooks: ${path.join(dirHooks, ARCHIVO_HOOK)}\nAgentes: ${instalados.join(', ')}\n${textoOrquestador().trim()}\nMCP ${MCP}: ${mcps.join(', ') || '(no registrado)'}\nReinicia Copilot CLI / recarga VS Code para que tome los cambios.`);
 }
 
 function desinstalar() {
@@ -1073,7 +1104,7 @@ const AYUDA = `pdd <comando>
   agregar --fases <claves> [--corrida <id>]   suma fases a la corrida (p. ej. pruebas-manuales) sin perder lo hecho
   ajustar --pedido "..." [--replanear]        cambio pedido sobre lo ya hecho: repite implementación (o plan) y lo que sigue, en la misma corrida
   unir --item <n> | --corridas <ids> [--en <id>]   une en una sola corrida (la actual por defecto) las corridas del mismo requerimiento
-  modelo [<fase|todas> <modelo|sesion|recomendado>] [--effort <nivel>]   ve o cambia el modelo y el esfuerzo de razonamiento de cada fase (ahorro de créditos)
+  modelo [<fase|todas|orquestador> <modelo|sesion|recomendado>] [--effort <nivel>]   ve o cambia el modelo y el esfuerzo de cada fase o del orquestador (ahorro de créditos)
   aprobar                  aprueba el plan manualmente (solo humano)
   escritura docs|no        permite (o quita) que los agentes escriban documentos entre fases (solo humano)
   verificar [--fase F5|F6] compila (F5) o ejecuta pruebas y cobertura (F6) y decide el gate

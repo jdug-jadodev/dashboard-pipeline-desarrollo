@@ -1,11 +1,23 @@
 // Lo aplica "pdd verificar" con --init-script: activa JaCoCo y su reporte XML sin tocar el build del proyecto.
+// -PpddModulos=a/b;c/d: solo ejecuta las pruebas de esos módulos (carpetas relativas a la raíz; rondas de ajuste).
+// -PpddForks=n: reparte las pruebas de cada módulo en n JVM.
+def props = gradle.startParameter.projectProperties
+def pddModulos = props.get('pddModulos')?.split(';')?.collect { it.trim().replace('\\', '/') }?.findAll { it }
+def pddForks = (props.get('pddForks') ?: '1') as int
 allprojects {
+    def rel = rootDir.toPath().relativize(projectDir.toPath()).toString().replace('\\', '/')
+    def fuera = pddModulos != null && !pddModulos.contains(rel)
     pluginManager.withPlugin('java') {
         pluginManager.apply('jacoco')
         tasks.withType(org.gradle.testing.jacoco.tasks.JacocoReport).configureEach {
+            if (fuera) enabled = false
             reports {
                 try { xml.required.set(true) } catch (ignored) { xml.enabled = true }
             }
+        }
+        tasks.withType(Test).configureEach {
+            if (fuera) enabled = false
+            if (pddForks > 1) maxParallelForks = pddForks
         }
     }
 }

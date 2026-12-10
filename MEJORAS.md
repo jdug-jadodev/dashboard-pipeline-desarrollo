@@ -113,19 +113,28 @@ si el criterio se cumple. Base para la aceptación manual (r5), que sigue siendo
 
 | Fase | Modelo | Esfuerzo |
 |---|---|---|
-| plan | claude-sonnet-5 | medium |
-| seguridad-plan | claude-sonnet-5 | low |
-| implementar | claude-sonnet-5 | medium |
-| pruebas | claude-sonnet-5 | low |
-| sast | claude-sonnet-5 | medium |
-| revision | claude-sonnet-5 | medium |
+| plan | claude-sonnet-5.5 | medium |
+| seguridad-plan | claude-sonnet-5.5 | low |
+| implementar | claude-sonnet-5.5 | medium |
+| pruebas | claude-sonnet-5.5 | low |
+| sast | claude-sonnet-5.5 | medium |
+| revision | claude-sonnet-5.5 | medium |
 | pruebas-manuales | claude-haiku-5.5 | low |
 
 - En el `.yml`: `modelo-<fase>` y `effort-<fase>`, o `modelo` y `effort` para todas. `sesion` hereda el del chat. `modelo-escritura` sigue valiendo para implementar y pruebas.
 - Desde el chat: el orquestador ejecuta `pdd modelo <fase|todas> <modelo|sesion|recomendado> [--effort nivel]`. Actualiza el `.yml` y la corrida activa. Sin argumentos, muestra la tabla.
+- Pruebas más rápidas en Gradle (`pdd verificar`):
+  - `--parallel` en compilación y pruebas, y cada módulo reparte sus pruebas en hasta 4 JVM (`maxParallelForks`, por el init script). Se desactiva con `paralelo: no` en el `.yml` si hay pruebas que no toleran correr en paralelo.
+  - En rondas de ajuste solo se ejecutan las pruebas de los módulos con archivos cambiados (`-PpddModulos`, filtrado en el init script por carpeta del módulo; sirve aunque el `settings.gradle` arme los nombres dinámicamente). Si cambia la raíz del build (`build.gradle`, `settings.gradle`, `main.gradle`, `gradle/`, `buildSrc/`) o un archivo fuera de un módulo, corre todo. `pruebas-ajuste: completas` en el `.yml` o `pdd verificar --fase F6 --completo` fuerzan la suite completa.
+  - Medido en csmovilidad-ms: una ronda de ajuste pasaba de 15 min (17 tareas de prueba en serie) a unos 2 min de pruebas de domain/usecase con 4 JVM (más el arranque de Gradle).
+- Orquestador con modelo propio: por defecto `claude-sonnet-5.5` · `medium`, fijado en el frontmatter del agente instalado (`model` / `reasoning-effort`). Se cambia con `pdd modelo orquestador <modelo|sesion|recomendado> [--effort nivel]` (nivel usuario, `~/.pipeline-de-desarrollo/orquestador.json`). Motivo: en una corrida de 2.918 créditos, el orquestador en Opus/high gastó 2.056, sobre todo en reescritura de caché del contexto tras cada espera larga.
 - "Siguiente" le pide al orquestador pasar `model` y `reasoning_effort`. En Copilot CLI (`task`), el hook niega hasta 2 veces una delegación sin ellos.
 - Pestaña Consumo: columna con el modelo · esfuerzo real de cada fase (`usage_record`) y lo configurado, si difiere.
-- El modelo del orquestador es el del chat (`/model`). Para coordinar basta con Sonnet · medium.
+- Fases en `claude-sonnet-5.5` en lugar de `claude-sonnet-5`: rinde igual o mejor y cuesta un 30 % menos por token (140/700 contra 200/1000 créditos por millón de entrada/salida). Los modelos GPT siguen sin herramientas de edición en subagentes, así que las fases que escriben quedan en Claude.
+- Cierre sin contrato en F5/F6: el bloqueo del hook repite el contexto (qué archivos editó el agente y la plantilla exacta del bloque) y aclara que no es un encargo nuevo. Si aun así el agente que ya editó responde `input_required` ("no recibí encargo"), la fase no se reabre: se cierra con los archivos editados y el pipeline compila o prueba (`pdd verificar`). En la corrida `20261207-092901-3225` ese malentendido hizo repetir rondas enteras de F5.
+- Aviso de chat cargado: `pdd iniciar` avisa si el chat ya supera los 80 mil tokens de contexto y recomienda un chat nuevo (/clear o /new); el orquestador relee y reescribe ese contexto en cada paso.
+- Permisos sin espera: durante una corrida, el hook aprueba solo (`permissionDecision: allow`) los comandos de `pdd` (también con `$env:JAVA_HOME=...` delante), los de lectura (git status/diff/log/show, Get-Content, Select-String, rg…) y `gradlew` (salvo publish/deploy/release). Todo lo que escribe, cambia git o ejecuta otra cosa sigue pidiendo permiso. Se apaga con `permisos-auto: no` en el `.yml`. En la corrida `20261207-092901-3225` hubo 165 solicitudes de permiso y 105 min de espera, sobre todo en `pdd verificar` y en comandos de lectura.
+- Hooks más baratos: en Windows cada hook cuesta ~2 s por el arranque de PowerShell (Node solo es ~0,8 s). `postToolUse` ya no se dispara en comandos de shell (los fallos siguen llegando por `postToolUseFailure`): cada comando cuesta un hook en lugar de dos. `pdd instalar --completo` vuelve a observar todo.
 
 ## 2. Avisos con sonido 🟡 parcial
 - ✅ El dashboard suena (Web Audio, sin archivos) cuando la corrida necesita tu decisión, retiene al agente, se detiene o se cierra. Se apaga o enciende con 🔔/🔕 y la preferencia queda en el navegador.

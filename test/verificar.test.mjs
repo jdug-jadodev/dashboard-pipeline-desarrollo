@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { comandoDe, entornoJava, javaRequerida, leerJacoco, leerJUnit, leerLcov, resumenConsola } from '../lib/verificar.mjs';
+import { comandoDe, entornoJava, javaRequerida, leerJacoco, leerJUnit, leerLcov, modulosAfectados, resumenConsola } from '../lib/verificar.mjs';
 import { proyectoTemporal } from './util.mjs';
 
 test('lee JUnit (fallidas con detalle) y JaCoCo (cobertura de los archivos cambiados, sin contar los de test)', () => {
@@ -62,4 +62,23 @@ test('usa el JDK que pide el proyecto aunque JAVA_HOME apunte a otro, y el wrapp
   fs.writeFileSync(path.join(p.proyecto, 'gradlew.bat'), '');
   fs.writeFileSync(path.join(p.proyecto, 'gradlew'), '');
   assert.ok(comandoDe(p.proyecto, 'F5').cmd.startsWith(`"${p.proyecto}`), 'Copilot define NoDefaultCurrentDirectoryInExePath');
+});
+
+test('ronda de ajuste: solo los módulos Gradle tocados; la raíz del build o archivos fuera de módulos exigen la suite completa', () => {
+  const p = proyectoTemporal();
+  const r = p.proyecto;
+  for (const [dir, archivo] of [['.', 'build.gradle'], ['domain/usecase', 'build.gradle'], ['infra/web', 'web.gradle']]) {
+    fs.mkdirSync(path.join(r, dir, 'src/main/java/x'), { recursive: true });
+    fs.writeFileSync(path.join(r, dir, archivo), '');
+  }
+  fs.writeFileSync(path.join(r, 'gradlew.bat'), '');
+  fs.writeFileSync(path.join(r, 'gradlew'), '');
+  assert.deepEqual(modulosAfectados(r, ['infra/web/src/main/java/x/A.java', 'domain/usecase/src/test/java/x/BTest.java', 'domain\\usecase\\src\\main\\java\\x\\B.java', 'NOTAS.md', '.pipeline-de-desarrollo/runs/x.json']), ['domain/usecase', 'infra/web']);
+  assert.equal(modulosAfectados(r, ['domain/usecase/src/main/java/x/B.java', 'settings.gradle']), null);
+  assert.equal(modulosAfectados(r, ['lombok.config']), null);
+  assert.equal(modulosAfectados(r, ['README.md']), null);
+  const c = comandoDe(r, 'F6', {}, { modulos: ['domain/usecase', 'infra/web'] });
+  assert.match(c.cmd, / --parallel -PpddForks=\d+ "-PpddModulos=domain\/usecase;infra\/web"$/);
+  assert.deepEqual(c.modulos, ['domain/usecase', 'infra/web']);
+  assert.doesNotMatch(comandoDe(r, 'F6', { paralelo: false }).cmd, /parallel|pddModulos/);
 });

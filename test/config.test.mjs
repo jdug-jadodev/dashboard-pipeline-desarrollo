@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases, modeloDeFase, fijarClaves } from '../lib/config.mjs';
+import { parsear, resolver, detectarAgentes, serializar, proponer, seleccionarFases, modeloDeFase, fijarClaves, modeloOrquestador, fijarModeloOrquestador, conModeloOrquestador } from '../lib/config.mjs';
+import os from 'node:os';
 import { proyectoTemporal } from './util.mjs';
 import { estadoEn, instalarAgentes, leerCatalogo } from '../lib/catalogo.mjs';
 
@@ -116,7 +117,7 @@ test('modelo y esfuerzo por fase: fase > modelo-escritura > general > recomendad
   assert.equal(modeloDeFase(v, 'implementar').modelo, 'claude-sonnet-5.5');
   assert.equal(modeloDeFase(v, 'plan').modelo, 'gpt-6-luna');
   assert.equal(modeloDeFase(v, 'pruebas').effort, '');
-  assert.deepEqual(modeloDeFase({}, 'plan'), { modelo: 'claude-sonnet-5', effort: 'medium', fuenteModelo: 'recomendado', fuenteEffort: 'recomendado' });
+  assert.deepEqual(modeloDeFase({}, 'plan'), { modelo: 'claude-sonnet-5.5', effort: 'medium', fuenteModelo: 'recomendado', fuenteEffort: 'recomendado' });
   assert.deepEqual(parsear('effort-plan: medio\n').errores, []);
 });
 
@@ -158,4 +159,16 @@ test('catálogo: instala agente con sus skills y las comunes, no pisa lo existen
   instalarAgentes(cat, p.proyecto, ['builder'], { forzar: true });
   assert.equal(fs.readFileSync(path.join(p.proyecto, '.claude', 'skills', 'pdf', 'SKILL.md'), 'utf8'), 'nuevo');
   assert.throws(() => instalarAgentes(cat, p.proyecto, ['otro']), /no están en el catálogo: otro/);
+});
+
+test('el orquestador usa sonnet-5.5/medium por defecto, se puede cambiar o heredar y se escribe en el frontmatter', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pdd-orq-'));
+  assert.deepEqual(modeloOrquestador(dir), { modelo: 'claude-sonnet-5.5', effort: 'medium', fuente: 'recomendado' });
+  const md = '---\nname: x\ndescription: y\n---\ncuerpo';
+  assert.equal(conModeloOrquestador(md, modeloOrquestador(dir)), '---\nname: x\ndescription: y\nmodel: [\'claude-sonnet-5.5\', \'Claude Sonnet 5.5 (copilot)\']\nreasoning-effort: medium\n---\ncuerpo');
+  const m = fijarModeloOrquestador(dir, { modelo: 'sesion', effort: 'LOW' });
+  assert.deepEqual(m, { modelo: '', effort: 'low', fuente: 'usuario' });
+  assert.equal(conModeloOrquestador(md, m), '---\nname: x\ndescription: y\nreasoning-effort: low\n---\ncuerpo');
+  assert.throws(() => fijarModeloOrquestador(dir, { effort: 'raro' }), /effort debe ser/);
+  assert.equal(fijarModeloOrquestador(dir, { modelo: null, effort: null }).fuente, 'recomendado');
 });

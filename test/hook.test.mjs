@@ -27,7 +27,7 @@ function hook(p, evento, payload) {
 }
 
 const estado = (p, runId) => JSON.parse(fs.readFileSync(path.join(p.proyecto, '.pipeline-de-desarrollo', 'runs', runId, 'estado.json'), 'utf8'));
-const tarea = (runId, fase, agente, extra = {}) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', model: 'claude-sonnet-5', reasoning_effort: 'medium', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X`, ...extra } });
+const tarea = (runId, fase, agente, extra = {}) => ({ toolName: 'task', toolArgs: { agent_type: agente, mode: 'sync', model: 'claude-sonnet-5.5', reasoning_effort: 'medium', prompt: `[pipeline-de-desarrollo corrida=${runId} fase=${fase}] Requerimiento X`, ...extra } });
 const negado = (o) => o.permissionDecision === 'deny';
 
 test('sin configuración propone y no crea corrida; con --guardar-config la crea y la excluye de git', (t) => {
@@ -79,7 +79,7 @@ test('flujo completo con hooks: gates, contrato, aprobación, reintento y cierre
   const enSub = { sessionId: 'a3', parentAgentId: 's1', agentId: 'a3' };
   assert.ok(negado(hook(p, 'preToolUse', { ...enSub, toolName: 'powershell', toolArgs: JSON.stringify({ command: 'Set-Content src/A.java x' }) })), 'shell que escribe en plan, dentro del subagente');
   assert.ok(negado(hook(p, 'preToolUse', { ...enSub, toolName: 'edit', toolArgs: { path: 'src/A.java' } })), 'edit dentro del subagente');
-  assert.deepEqual(hook(p, 'preToolUse', { ...enSub, toolName: 'powershell', toolArgs: { command: 'Get-Content src/A.java' } }), {});
+  assert.equal(hook(p, 'preToolUse', { ...enSub, toolName: 'powershell', toolArgs: { command: 'Get-Content src/A.java' } }).permissionDecision, 'allow', 'lectura aprobada por el pipeline');
   const plan = { fase: 'F3', status: 'completed', summary: 'plan', data: { cambios: [{ archivo: 'src/A.java', accion: 'modificar', porque: 'x' }], flujo: ['Router', 'UseCase'], coberturaEstimada: 85 } };
   const f3 = hook(p, 'subagentStop', { agentName: 'builder', response: bloque(plan) });
   assert.match(f3.modifiedResponse, /aprobar_plan/);
@@ -315,12 +315,12 @@ test('modelo por fase: Siguiente pide model y reasoning_effort, el hook los exig
   t.after(p.limpiar);
   const ini = pdd(p, 'iniciar', '--titulo', 'HU-M', '--fases', 'plan,implementar');
   assert.equal(ini.codigo, 0, ini.salida);
-  assert.match(ini.salida, /Siguiente: delega F3[\s\S]*model "claude-sonnet-5" y reasoning_effort "high"/);
+  assert.match(ini.salida, /Siguiente: delega F3[\s\S]*model "claude-sonnet-5\.5" y reasoning_effort "high"/);
   const runId = ini.salida.match(/Corrida (\S+) iniciada/)[1];
   const sinModelo = tarea(runId, 'F3', 'builder', { model: undefined, reasoning_effort: undefined });
   const r1 = hook(p, 'preToolUse', sinModelo);
   assert.ok(negado(r1));
-  assert.match(JSON.stringify(r1), /model \\"claude-sonnet-5\\" y reasoning_effort \\"high\\"/);
+  assert.match(JSON.stringify(r1), /model \\"claude-sonnet-5\.5\\" y reasoning_effort \\"high\\"/);
   assert.equal(estado(p, runId).fases.F3.estado, 'pendiente');
   assert.ok(negado(hook(p, 'preToolUse', sinModelo)));
   assert.deepEqual(hook(p, 'preToolUse', sinModelo), {}, 'al tercer intento no traba al orquestador');
@@ -333,6 +333,39 @@ test('modelo por fase: Siguiente pide model y reasoning_effort, el hook los exig
   assert.equal(e.fases.F5.effort, 'low');
   assert.equal(pdd(p, 'modelo', 'todas', 'recomendado', '--effort', 'recomendado').codigo, 0);
   e = estado(p, runId);
-  assert.deepEqual([e.fases.F3.effort, e.fases.F5.modelo, e.fases.F5.effort], ['medium', 'claude-sonnet-5', 'medium']);
+  assert.deepEqual([e.fases.F3.effort, e.fases.F5.modelo, e.fases.F5.effort], ['medium', 'claude-sonnet-5.5', 'medium']);
   assert.equal(pdd(p, 'modelo', 'plan', '--effort', 'altisimo').codigo, 1);
+});
+
+test('F5: si tras el bloqueo por contrato el agente que ya editó responde input_required, cierra con lo editado y lo verifica el pipeline', (t) => {
+  const p = proyectoTemporal({ claude: ['epicureo', 'archi', 'builder', 'ranger'], config: CONFIG });
+  t.after(p.limpiar);
+  const runId = pdd(p, 'iniciar', '--titulo', 'HU-2').salida.match(/Corrida (\S+) iniciada/)[1];
+  hook(p, 'preToolUse', tarea(runId, 'F3', 'builder'));
+  hook(p, 'subagentStop', { agentName: 'builder', response: bloque({ fase: 'F3', status: 'completed', summary: 'plan', data: { cambios: [{ archivo: 'src/A.java', accion: 'modificar', porque: 'x' }], flujo: ['A'], coberturaEstimada: 85 } }) });
+  hook(p, 'postToolUse', { toolName: 'ask_user', toolArgs: {}, toolResult: { resultType: 'success', textResultForLlm: 'User responded: {"aprobar_plan": true}' } });
+  hook(p, 'preToolUse', tarea(runId, 'F5', 'builder'));
+  hook(p, 'preToolUse', { toolName: 'edit', toolArgs: { path: 'src/A.java' } });
+
+  const bloqueo = hook(p, 'subagentStop', { agentName: 'builder', response: 'listo, cambié A' });
+  assert.equal(bloqueo.decision, 'block');
+  assert.match(bloqueo.reason, /no es un encargo nuevo[\s\S]*src\/A\.java[\s\S]*"fase": "F5"/);
+
+  const perdido = hook(p, 'subagentStop', { agentName: 'builder', response: bloque({ fase: 'F5', status: 'input_required', summary: 'No se recibió encargo' }) });
+  assert.match(perdido.modifiedResponse, /verificar/);
+  const f5 = estado(p, runId).fases.F5;
+  assert.equal(f5.estado, 'por_verificar');
+  assert.deepEqual(f5.archivosEditados, ['src/A.java']);
+});
+
+test('iniciar avisa cuando el chat ya carga mucho contexto', (t) => {
+  const p = proyectoTemporal({ claude: ['epicureo', 'archi', 'builder', 'ranger'], config: CONFIG });
+  t.after(p.limpiar);
+  const dir = path.join(p.home, 'session-state', 's1');
+  fs.mkdirSync(dir, { recursive: true });
+  const uso = (sourceSessionId, cacheReadTokens) => JSON.stringify({ type: 'session.usage_record', data: { usage: { model: 'claude-opus-5.5', inputTokens: 10, cacheReadTokens, cacheWriteTokens: 2000, accounting: { sourceSessionId } } } });
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), [uso('s1', 150000), uso('sub-1', 1000)].join('\n') + '\n');
+  assert.match(pdd(p, 'iniciar', '--titulo', 'HU-3').salida, /152 mil tokens de contexto[\s\S]*\/clear/);
+  fs.writeFileSync(path.join(dir, 'events.jsonl'), uso('s1', 30000) + '\n');
+  assert.doesNotMatch(pdd(p, 'iniciar', '--titulo', 'HU-4').salida, /tokens de contexto/);
 });

@@ -4,7 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { archivoEstado, dirCorrida, dirDatos, escribirJson, leerJson, raizProyecto } from '../lib/rutas.mjs';
 import { fase as defFase } from '../lib/fases.mjs';
 import { extraer, validar, evaluar, minimo } from '../lib/contrato.mjs';
-import { instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
+import { autoAprobable } from '../lib/permisos.mjs';
+import { bloqueContrato, instrucciones, recordatorioRonda } from '../lib/instrucciones.mjs';
 import { evidenciaCriterios, prepararCarpetas } from '../lib/verificar.mjs';
 import { diffRepos, nombreRepo, sumarRepos } from '../lib/repos.mjs';
 import { consolidar, leerRegistro } from '../lib/pruebas-manuales.mjs';
@@ -21,11 +22,16 @@ const EVENTO_VSCODE = {
   preToolUse: 'PreToolUse', postToolUse: 'PostToolUse', subagentStart: 'SubagentStart', subagentStop: 'SubagentStop',
 };
 const RE_EDICION = /^(copilot_|vscode_)?(edit|create|write|str_replace_editor|str_replace_based_edit_tool|str_replace|apply_patch|editfiles|createfile|create_file|write_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file|edit_notebook_file|multiedit|notebookedit|createdirectory|create_directory|delete_file)$/i;
+const PDD_BIN = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'bin', 'pdd.mjs');
 const RE_SHELL = /^(bash|powershell|pwsh|shell|sh|cmd|terminal|execute|run_command|run_in_terminal|runinterminal|write_bash|write_powershell|copilot_runinterminal)$/i;
 const RE_PREGUNTA = /^(ask_user|askuser|ask_questions|askquestions|vscode_askquestions|askuserquestion)$/i;
 const RE_DELEGAR = /^(task|runsubagent|run_subagent|runSubagent|agent)$/i;
 // Matcher de Copilot: solo las herramientas que el pipeline gobierna (cada hook cuesta arrancar PowerShell).
-export const MATCHER_GOBERNADAS = `(?:${[RE_EDICION, RE_SHELL, RE_PREGUNTA, RE_DELEGAR].map((r) => r.source.replace(/^\^/, '').replace(/\$$/, '')).join('|')})`;
+const fuente = (r) => r.source.replace(/^\^/, '').replace(/\$/, '');
+export const MATCHER_GOBERNADAS = `(?:${[RE_EDICION, RE_SHELL, RE_PREGUNTA, RE_DELEGAR].map(fuente).join('|')})`;
+// postToolUse sin shell: cada hook cuesta ~2 s en Windows (arranque de PowerShell) y el éxito de un comando solo alimenta
+// la línea de tiempo; los fallos llegan por postToolUseFailure y los avisos en la siguiente delegación, edición o pregunta.
+export const MATCHER_POST = `(?:${[RE_EDICION, RE_PREGUNTA, RE_DELEGAR].map(fuente).join('|')})`;
 const VENTANA_SIN_SESION = 2 * 60 * 60 * 1000;
 
 function leerStdin() {
@@ -174,7 +180,7 @@ function cerrar(estado, faseId, respuesta, contrato) {
   if (faseId === 'F9' && contrato?.data && typeof contrato.data === 'object') {
     try { consolidar(estado.proyecto, estado.runId, contrato); } catch { /* sin registro: quedan los casos del agente */ }
   }
-  const ev = evaluar(faseId, contrato, generalDe(estado), { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) });
+  const ev = evaluar(faseId, contrato, generalDe(estado), { verificaPipeline: verificaPipeline(estado, faseId) });
   const sig = cerrarFase(estado, faseId, contrato, ev);
   guardarContrato(estado, faseId, contrato, respuesta);
   const texto = `${sig}\nTraza completa de ${faseId}: ${estado.fases[faseId].traza}`;
@@ -206,8 +212,10 @@ const RE_SEGUNDO_PLANO = /moved to background|running in the background|agent is
 const esSegundoPlano = (texto) => RE_SEGUNDO_PLANO.test(texto) && !/```pipeline-de-desarrollo/.test(texto);
 
 // Las pruebas manuales se validan contra lo que de verdad registraron las herramientas del MCP pdd-pruebas.
+const verificaPipeline = (estado, faseId) => Boolean(estado.fases[faseId]?.sinShell || estado.fases[faseId]?.verificaPipeline);
+
 function opcionesValidar(estado, faseId) {
-  const o = { verificaPipeline: Boolean(estado.fases[faseId]?.sinShell) };
+  const o = { verificaPipeline: verificaPipeline(estado, faseId) };
   if (faseId === 'F9') o.registro = leerRegistro(estado.proyecto, estado.runId);
   return o;
 }
@@ -215,7 +223,7 @@ function opcionesValidar(estado, faseId) {
 function contratoFinal(faseId, respuesta, opciones) {
   const { contrato, error } = extraer(respuesta);
   const faltan = error ? [error] : validar(faseId, contrato, opciones);
-  return { contrato: faltan.length ? minimo(faseId, respuesta) : contrato, faltan };
+  return { contrato: faltan.length ? minimo(faseId, respuesta) : contrato, faltan, status: contrato?.status };
 }
 
 function topeCreditos(estado) {
@@ -378,8 +386,17 @@ function preToolUse(p, ctx) {
     if (RE_EDICION.test(herramienta)) {
       const nuevos = sumarRepos(estado, (ctx.extra.archivos ?? []).map((a) => path.resolve(ctx.cwd ?? ctx.proyecto, a)));
       if (nuevos.length) ctx.extra.reposNuevos = nuevos.map(nombreRepo);
-      if (['F5', 'F6'].includes(fa) && estado.fases[fa]) estado.fases[fa].ediciones = (estado.fases[fa].ediciones ?? 0) + 1;
+      if (['F5', 'F6'].includes(fa) && estado.fases[fa]) {
+        const f = estado.fases[fa];
+        f.ediciones = (f.ediciones ?? 0) + 1;
+        const rel = (ctx.extra.archivos ?? []).map((a) => path.relative(estado.proyecto, path.resolve(ctx.cwd ?? ctx.proyecto, a)).replace(/\\/g, '/'));
+        f.archivosEditados = [...new Set([...(f.archivosEditados ?? []), ...rel])].slice(0, 40);
+      }
       if (nuevos.length || ['F5', 'F6'].includes(fa)) guardar(estado);
+    }
+    if (RE_SHELL.test(herramienta) && estado.comandos?.permisosAuto !== false && autoAprobable(args?.command ?? args?.cmd ?? args?.input ?? (typeof args === 'string' ? args : ''), { pdd: PDD_BIN })) {
+      ctx.extra.decision = 'allow';
+      return salidaVsCode('preToolUse', { permissionDecision: 'allow', permissionDecisionReason: '[pipeline-de-desarrollo] comando de lectura, pdd o Gradle aprobado por el pipeline durante la corrida' });
     }
     return {};
   }
@@ -408,6 +425,18 @@ function subagentStart(p, ctx) {
   return salidaVsCode('subagentStart', { additionalContext: instrucciones(estado.faseActiva, estado, indicaciones) });
 }
 
+// Se repite el contexto: al responder al bloqueo el agente puede no ver su encargo original y contestar "no recibí encargo".
+function textoBloqueo(estado, faseId, faltan) {
+  const f = estado.fases[faseId];
+  const editados = f.archivosEditados?.length ? ` (editaste: ${f.archivosEditados.slice(0, 15).join(', ')})` : '';
+  return [
+    `[pipeline-de-desarrollo] Solo falta cerrar ${faseId} · ${defFase(faseId).nombre}: ${faltan.join('; ')}.`,
+    `Esto no es un encargo nuevo ni una pregunta: es el cierre del trabajo que acabas de hacer en esta conversación${editados}. No rehagas nada ni respondas que no recibiste encargo.`,
+    'Responde solo con este bloque (JSON válido), resumiendo lo que hiciste:',
+    bloqueContrato(faseId, estado),
+  ].join('\n');
+}
+
 function subagentStop(p, ctx) {
   const estado = ctx.estado;
   if (!activa(estado) || !estado.faseActiva) return {};
@@ -428,24 +457,30 @@ function subagentStop(p, ctx) {
     ctx.extra.motivo = entorno.motivo;
     return { modifiedResponse: `${respuesta}\n\n---\n[pipeline-de-desarrollo] ${entorno.texto}` };
   }
-  const { contrato, faltan } = contratoFinal(faseId, respuesta, opcionesValidar(estado, faseId));
+  const { contrato, faltan, status } = contratoFinal(faseId, respuesta, opcionesValidar(estado, faseId));
   if (Array.isArray(contrato?.data?.preguntas) && contrato.data.preguntas.length) ctx.extra.preguntas = contrato.data.preguntas.slice(0, 30);
   const f = estado.fases[faseId];
-  if (faltan.length && f.bloqueos < 2) {
+  let final = contrato;
+  // Tras un bloqueo, el agente que ya editó archivos a veces pierde el hilo y responde "no recibí encargo":
+  // no se reabre la fase; se cierra con lo editado y el pipeline compila o prueba.
+  const perdido = f.bloqueos > 0 && ['F5', 'F6'].includes(faseId) && (f.ediciones ?? 0) > 0 && (status === 'input_required' || (faltan.length && f.bloqueos >= 2));
+  if (faltan.length && f.bloqueos < 2 && !perdido) {
     f.bloqueos += 1;
     guardar(estado);
     ctx.extra.decision = 'block';
     ctx.extra.motivo = faltan.join('; ');
-    return {
-      decision: 'block',
-      reason: `[pipeline-de-desarrollo] Para cerrar ${faseId} · ${defFase(faseId).nombre} falta el contrato de la fase: ${faltan.join('; ')}. Termina tu respuesta con el bloque \`\`\`pipeline-de-desarrollo {JSON}\`\`\` tal como se indicó al inicio.`,
-    };
+    return { decision: 'block', reason: textoBloqueo(estado, faseId, faltan) };
+  }
+  if (perdido) {
+    f.verificaPipeline = true;
+    final = { ...minimo(faseId, respuesta), status: 'completed', summary: `cierre armado por el pipeline: el agente editó ${f.ediciones} vez(ces) (${(f.archivosEditados ?? []).join(', ') || 'archivos sin ruta'}) y no entregó un contrato válido tras el bloqueo`, data: { archivos: (f.archivosEditados ?? []).map((archivo) => ({ archivo, accion: 'modificar' })) } };
+    ctx.extra.motivo = 'cierre sin contrato tras editar: lo verifica el pipeline';
   }
   // Si la fase siguió en segundo plano o es una ronda retomada, el orquestador no recibe este cierre por la herramienta task.
   const avisar = Boolean(f.segundoPlano || f.retomada);
   f.segundoPlano = false;
   f.retomada = false;
-  const { ev, texto } = cerrar(estado, faseId, respuesta, contrato);
+  const { ev, texto } = cerrar(estado, faseId, respuesta, final);
   if (avisar) {
     estado.avisoOrquestador = { fase: faseId, texto: `${faseId} · ${defFase(faseId).nombre} terminó (ronda ${f.rondas ?? 1}). ${texto}` };
     guardar(estado);
