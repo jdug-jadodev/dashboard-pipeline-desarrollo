@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { PUERTO, RAIZ, archivoCorridas, archivoEstado, dirCorrida, dirDatos, dirEventos, leerJson } from '../lib/rutas.mjs';
+import { PUERTO, RAIZ, archivoActual, archivoCorridas, archivoEstado, dirCorrida, dirDatos, dirEventos, escribirJson, leerJson } from '../lib/rutas.mjs';
 import { IDS_HISTORICOS as IDS } from '../lib/fases.mjs';
 import { activa, aprobar, sesionesDe, detenerPorUsuario, guardar, rechazarPlan, siguiente } from '../lib/estado.mjs';
 import { leerSesion, registrar, registrarCorrida } from '../lib/eventos.mjs';
@@ -132,6 +132,27 @@ function corridas() {
 function buscarCorrida(runId) {
   const c = leerJson(archivoCorridas(), []).find((x) => x.runId === runId);
   return c?.proyecto ? leerJson(archivoEstado(c.proyecto, runId)) : null;
+}
+
+// Las corridas en marcha no se borran: el agente sigue escribiendo en ellas. Una detenida sí (ya no avanza sola).
+const borrable = (e) => !activa(e) || e.estado === 'detenida';
+
+function borrarCorrida(runId) {
+  const registro = leerJson(archivoCorridas(), []);
+  const c = registro.find((x) => x.runId === runId && !x.unidaEn);
+  if (!c) return { codigo: 404, error: 'corrida no encontrada' };
+  const e = c.proyecto ? leerJson(archivoEstado(c.proyecto, runId)) : null;
+  if (e && !borrable(e)) return { codigo: 409, error: `la corrida está ${e.estado}: deténla o ciérrala antes de borrarla` };
+  const ids = new Set([runId, ...registro.filter((x) => x.unidaEn === runId).map((x) => x.runId)]);
+  for (const x of registro.filter((r) => ids.has(r.runId) && r.proyecto)) {
+    const base = path.resolve(dirCorrida(x.proyecto, '.'));
+    const dir = path.resolve(dirCorrida(x.proyecto, x.runId));
+    if (dir.startsWith(base + path.sep)) fs.rmSync(dir, { recursive: true, force: true });
+    const actual = archivoActual(x.proyecto);
+    if (leerJson(actual)?.runId === x.runId) fs.rmSync(actual, { force: true });
+  }
+  escribirJson(archivoCorridas(), leerJson(archivoCorridas(), []).filter((x) => !ids.has(x.runId)));
+  return { codigo: 200, borradas: [...ids] };
 }
 
 function detalleCorrida(runId) {
@@ -267,6 +288,14 @@ async function manejar(req, res) {
     fs.rmSync(archivo, { force: true });
     emitir('evento', { evento: 'sesionBorrada', sesion: m[1], t: new Date().toISOString() });
     return responder(res, 200, { ok: true });
+  }
+  m = ruta.match(/^\/api\/corridas\/([\w.-]+)$/);
+  if (req.method === 'DELETE' && m) {
+    if (req.headers['x-pdd'] !== '1') return responder(res, 403, { error: 'falta cabecera x-pdd' });
+    const r = borrarCorrida(m[1]);
+    if (r.error) return responder(res, r.codigo, { error: r.error });
+    emitir('evento', { evento: 'corridaBorrada', corrida: m[1], t: new Date().toISOString() });
+    return responder(res, 200, { ok: true, borradas: r.borradas });
   }
   m = ruta.match(/^\/api\/corridas\/([\w.-]+)\/aceptacion$/);
   if (req.method === 'POST' && m) {

@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -20,7 +21,7 @@ function pedir(puerto, ruta, { method = 'GET', headers = {}, body } = {}) {
   });
 }
 
-test('servidor: salud, corridas, aprobación protegida, eventos y dashboard', async (t) => {
+test('servidor: salud, corridas, aprobación protegida, eventos, dashboard y borrado de corridas', async (t) => {
   const p = proyectoTemporal({ claude: ['builder', 'ranger'], config: 'plan: builder\nimplementar: builder\npruebas: ranger\n' });
   const puerto = 20000 + Math.floor(Math.random() * 20000);
   const env = { ...process.env, PDD_HOME: p.datos, COPILOT_HOME: p.home, PDD_PUERTO: String(puerto), PDD_SIN_SERVIDOR: '1', COPILOT_AGENT_SESSION_ID: 's1' };
@@ -44,4 +45,16 @@ test('servidor: salud, corridas, aprobación protegida, eventos y dashboard', as
   const html = await pedir(puerto, '/');
   assert.match(html.tipo, /text\/html/);
   assert.equal((await pedir(puerto, '/..%2f..%2fpackage.json')).codigo, 403);
+
+  const dir = path.join(p.proyecto, '.pipeline-de-desarrollo', 'runs', runId);
+  const borrar = () => pedir(puerto, `/api/corridas/${runId}`, { method: 'DELETE', headers: { 'x-pdd': '1' } });
+  assert.equal((await pedir(puerto, `/api/corridas/${runId}`, { method: 'DELETE' })).codigo, 403);
+  assert.equal((await borrar()).codigo, 409, 'una corrida en curso no se borra');
+  const estado = JSON.parse(fs.readFileSync(path.join(dir, 'estado.json'), 'utf8'));
+  fs.writeFileSync(path.join(dir, 'estado.json'), JSON.stringify({ ...estado, estado: 'cerrada' }));
+  assert.equal((await borrar()).codigo, 200);
+  assert.equal(fs.existsSync(dir), false);
+  assert.equal(fs.existsSync(path.join(p.proyecto, '.pipeline-de-desarrollo', 'actual.json')), false);
+  assert.deepEqual(JSON.parse((await pedir(puerto, '/api/corridas')).datos), []);
+  assert.equal((await borrar()).codigo, 404);
 });

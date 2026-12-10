@@ -8,6 +8,8 @@ const ESTADOS = {
   en_curso: ['En curso', '#38bdf8'], esperando_aprobacion: ['Esperando tu aprobación', '#f59e0b'], esperando_input: ['Esperando información', '#f59e0b'],
   detenida: ['Detenida', '#ef4444'], lista_para_cierre: ['Lista para cierre', '#22c55e'], cerrada: ['Cerrada', '#22c55e'], interrumpida: ['Interrumpida', '#64748b'],
 };
+// En marcha no se borra: el agente sigue escribiendo en ella. Detenida o perdida sí.
+const BORRABLE = (c) => c.perdida || ['cerrada', 'interrumpida', 'detenida'].includes(c.estado);
 const FASE_ESTADO = { ok: '✓', fallo: '✗', en_curso: 'en curso', pendiente: 'pendiente', omitida: 'omitida', requiere_input: '⚠ requiere input', por_verificar: '⏳ verificando' };
 
 const vista = { corridas: [], sesiones: [], sel: null, detalle: null, eventos: [], tab: 'plan', fase: null, filtro: '', borrador: {}, sonido: localStorage.getItem('pdd-sonido') !== '0', sonidoServidor: false, foto: null, esperas: [] };
@@ -54,7 +56,8 @@ function lado() {
       const [txt, color] = ESTADOS[c.estado] ?? [c.estado ?? '¿?', '#64748b'];
       const sel = vista.sel === `corrida/${c.runId}` ? ' sel' : '';
       const fase = c.faseActiva ? ` · ${NOMBRE_FASE[c.faseActiva] ?? c.faseActiva}` : '';
-      html += `<a class="d-run${sel}" href="#corrida/${esc(c.runId)}"><b><span class="dot" style="background:${color}"></span>${esc(c.requerimiento || c.runId)}</b><span>${esc(txt)}${esc(fase)} · ${esc(cuando(c.actualizada))}</span></a>`;
+      const borrar = BORRABLE(c) ? `<button class="borrar" data-borrar-corrida="${esc(c.runId)}" title="Borrar esta corrida y su carpeta de evidencia">🗑</button>` : '';
+      html += `<a class="d-run${sel}" href="#corrida/${esc(c.runId)}">${borrar}<b><span class="dot" style="background:${color}"></span>${esc(c.requerimiento || c.runId)}</b><span>${esc(txt)}${esc(fase)} · ${esc(cuando(c.actualizada))}</span></a>`;
     }
   }
   const ses = vista.sesiones.filter((s) => !s.corridas.length).slice(0, 25);
@@ -1480,7 +1483,7 @@ function vivo() {
 
 document.addEventListener('click', async (ev) => {
   if (audioBloqueado()) activarSonido();
-  const t = ev.target.closest('[data-tab],[data-orden],[data-pr],[data-acep],[data-borrar-sesion],#sonido,.tl li');
+  const t = ev.target.closest('[data-tab],[data-orden],[data-pr],[data-acep],[data-borrar-sesion],[data-borrar-corrida],#sonido,.tl li');
   if (!t) return;
   if (t.dataset.tab) { vista.tab = t.dataset.tab; render(); }
   else if (t.dataset.orden) await ordenar(t);
@@ -1492,6 +1495,7 @@ document.addEventListener('click', async (ev) => {
   else if (t.dataset.acep === 'registrar') await registrarAceptacionDesdeDashboard();
   else if (t.dataset.acep === 'editar') { vista.borrador.acepEditar = vista.detalle?.estado?.runId; vista.borrador.acep = null; render(); }
   else if (t.dataset.acep === 'cancelar') { vista.borrador.acepEditar = null; render(); }
+  else if (t.dataset.borrarCorrida) { ev.preventDefault(); await borrarCorrida(t.dataset.borrarCorrida); }
   else if (t.dataset.borrarSesion) { ev.preventDefault(); await borrarSesion(t.dataset.borrarSesion); }
   else if (t.id === 'sonido') {
     vista.sonido = !vista.sonido;
@@ -1538,6 +1542,17 @@ document.addEventListener('change', (ev) => {
   vista.borrador.prArchivos = [...sel];
   renderConservando();
 });
+
+async function borrarCorrida(id) {
+  if (!confirm('¿Borrar esta corrida? Se quita del dashboard y se elimina su carpeta de evidencia (.pipeline-de-desarrollo/runs/' + id + '). No toca tu código ni git.')) return;
+  try {
+    await api(`/api/corridas/${encodeURIComponent(id)}`, { method: 'DELETE', headers: { 'x-pdd': '1' } });
+    if (vista.sel === `corrida/${id}`) { location.hash = ''; return; }
+  } catch (err) {
+    alert(`No se pudo borrar: ${err.message}`);
+  }
+  refrescar();
+}
 
 async function borrarSesion(id) {
   if (!confirm('¿Borrar esta sesión del dashboard? Se elimina su registro de eventos; no afecta a Copilot.')) return;
